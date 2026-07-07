@@ -5,12 +5,13 @@ from datetime import UTC, datetime
 import discord
 from discord import app_commands
 
+from bot_discord.services.guild_sync import ensure_guild_exists
 from domain.choices import (
     RULE_TYPE_CHOICES,
     ACTION_CHOICES,
     LOG_TYPE_CHOICES,
     SEVERITY_CHOICES,
-    AI_PROVIDER_CHOICES
+    AI_PROVIDER_CHOICES,
 )
 from domain.models import (
     AIAnalysisChannelConfig,
@@ -25,13 +26,20 @@ from repositories.ai_analysis.ai_analysis_repository import AiAnalysisRepository
 @app_commands.guild_only()
 @app_commands.default_permissions(administrator=True)
 class AiAnalysisAdminGroup(app_commands.Group):
-    """Comandos administrativos para a configuração da análise por IA."""
+    """Administrative commands for AI analysis settings."""
 
     def __init__(self, repository: AiAnalysisRepository) -> None:
         super().__init__(name="ai_analysis", description="Configure AI analysis for this server")
         self.repository = repository
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        """Filtro automático executado antes de cada comando do grupo.
+
+            Ele verifica 3 coisas:
+                - Se a interação veio de um servidor (interaction.guild_id).
+                - Se o usuário tem guild_permissions.
+                - Se ele é administrador (permissions.administrator).
+        """
         permissions = getattr(interaction.user, "guild_permissions", None)
         if interaction.guild_id is None or permissions is None or not permissions.administrator:
             await interaction.response.send_message(
@@ -42,29 +50,20 @@ class AiAnalysisAdminGroup(app_commands.Group):
         return True
 
     async def _defer_ephemeral(self, interaction: discord.Interaction) -> None:
+        """Defere a resposta da interação de forma efêmera, se ainda não foi respondida, que vai responder depois se demorar."""
         if not interaction.response.is_done():
             await interaction.response.defer(ephemeral=True)
 
     async def _ensure_guild(self, interaction: discord.Interaction) -> Guild:
+        """Garante a existência da guild no banco como fallback defensivo."""
         if interaction.guild is None or interaction.guild_id is None:
             raise RuntimeError("Guild context is required for this command.")
 
-        return await self.repository.upsert_guild(
-            Guild(
-                id=interaction.guild_id,
-                name=interaction.guild.name,
-                owner_id=interaction.guild.owner_id,
-                url_logo=str(interaction.guild.icon.url) if interaction.guild.icon else None,
-                count_member=interaction.guild.member_count,
-                preferred_locale=str(interaction.guild.preferred_locale),
-                date_time_created=interaction.guild.created_at,
-                is_enabled=True,
-            )
-        )
+        return await ensure_guild_exists(self.repository, interaction.guild)
 
     @app_commands.command(
         name="watch_channel",
-        description="Ativar a análise por IA para um canal de texto",
+        description="Ativar a analise por IA para um canal de texto",
     )
     async def watch_channel(
         self,
@@ -124,7 +123,7 @@ class AiAnalysisAdminGroup(app_commands.Group):
 
     @app_commands.command(
         name="unwatch_channel",
-        description="Desativar a análise por IA para um canal monitorado",
+        description="Desativar a analise por IA para um canal monitorado",
     )
     async def unwatch_channel(
         self,
@@ -132,6 +131,7 @@ class AiAnalysisAdminGroup(app_commands.Group):
         channel: discord.TextChannel,
     ) -> None:
         await self._defer_ephemeral(interaction)
+        await self._ensure_guild(interaction)
         await self.repository.soft_delete_channel_config(interaction.guild_id, channel.id)
         await interaction.followup.send(
             f"AI analysis disabled for {channel.mention}.",
@@ -140,7 +140,7 @@ class AiAnalysisAdminGroup(app_commands.Group):
 
     @app_commands.command(
         name="set_log_channel",
-        description="Configure um canal para logs das análises da IA",
+        description="Configure um canal para logs das analises da IA",
     )
     @app_commands.choices(log_type=LOG_TYPE_CHOICES)
     async def set_log_channel(
@@ -167,7 +167,7 @@ class AiAnalysisAdminGroup(app_commands.Group):
 
     @app_commands.command(
         name="list_log_channels",
-        description="Lista os canais de log de análise de IA configurados neste servidor",
+        description="Lista os canais de log de analise de IA configurados neste servidor",
     )
     async def list_log_channels(self, interaction: discord.Interaction) -> None:
         await self._defer_ephemeral(interaction)
@@ -176,7 +176,7 @@ class AiAnalysisAdminGroup(app_commands.Group):
         configs = await self.repository.list_log_channel_configs(interaction.guild_id)
         if not configs:
             await interaction.followup.send(
-                "Nenhum canal de log de análise de IA está configurado neste servidor.",
+                "Nenhum canal de log de analise de IA esta configurado neste servidor.",
                 ephemeral=True,
             )
             return
@@ -192,7 +192,7 @@ class AiAnalysisAdminGroup(app_commands.Group):
 
     @app_commands.command(
         name="remove_log_channel",
-        description="Remove um canal específico da lista de logs de análise de IA",
+        description="Remove um canal especifico da lista de logs de analise de IA",
     )
     @app_commands.choices(log_type=LOG_TYPE_CHOICES)
     async def remove_log_channel(
@@ -212,13 +212,13 @@ class AiAnalysisAdminGroup(app_commands.Group):
         if config is None:
             configs = await self.repository.list_log_channel_configs(interaction.guild_id)
             if not configs:
-                message = "Nenhum canal de log de análise de IA está configurado neste servidor."
+                message = "Nenhum canal de log de analise de IA esta configurado neste servidor."
             else:
                 configured_channels = ", ".join(
                     f"<#{item.channel_id}> (`{item.log_type}`)" for item in configs
                 )
                 message = (
-                    f"{channel.mention} não está configurado como canal de log para `{log_type.value}`. "
+                    f"{channel.mention} nao esta configurado como canal de log para `{log_type.value}`. "
                     f"Canais atuais: {configured_channels}."
                 )
             await interaction.followup.send(message, ephemeral=True)
@@ -231,13 +231,13 @@ class AiAnalysisAdminGroup(app_commands.Group):
         )
 
         await interaction.followup.send(
-            f"Canal de log {channel.mention} removido da configuração de análise de IA para `{config.log_type}`.",
+            f"Canal de log {channel.mention} removido da configuracao de analise de IA para `{config.log_type}`.",
             ephemeral=True,
         )
 
     @app_commands.command(
         name="set_platform",
-        description="Configure a plataforma de IA utilizada para a análise.",
+        description="Configure a plataforma de IA utilizada para a analise.",
     )
     @app_commands.choices(organization=AI_PROVIDER_CHOICES)
     async def set_platform(
@@ -266,7 +266,7 @@ class AiAnalysisAdminGroup(app_commands.Group):
 
     @app_commands.command(
         name="add_rule",
-        description="Criar uma regra de análise por IA",
+        description="Criar uma regra de analise por IA",
     )
     @app_commands.choices(
         rule_type=RULE_TYPE_CHOICES,
@@ -300,11 +300,75 @@ class AiAnalysisAdminGroup(app_commands.Group):
         )
 
     @app_commands.command(
-        name="status",
-        description="Exibir a configuração atual de análise por IA para este servidor",
+        name="list_rules",
+        description="Lista as regras de analise por IA configuradas neste servidor",
     )
-    async def status(self, interaction: discord.Interaction) -> None:
+    async def list_rules(self, interaction: discord.Interaction) -> None:
         await self._defer_ephemeral(interaction)
+        await self._ensure_guild(interaction)
+
+        rules = await self.repository.list_rules(interaction.guild_id)
+        if not rules:
+            await interaction.followup.send(
+                "Nenhuma regra de analise por IA esta configurada neste servidor.",
+                ephemeral=True,
+            )
+            return
+
+        lines = [
+            (
+                f"{rule.id}. `{rule.rule_type}` | `{rule.action_type}` | `{rule.severity}`"
+                f" - {rule.violation_description}"
+            )
+            for rule in rules
+        ]
+        await interaction.followup.send(
+            "Regras configuradas:\n" + "\n".join(lines),
+            ephemeral=True,
+        )
+
+    @app_commands.command(
+        name="remove_rule",
+        description="Remove uma regra de analise por IA pelo ID",
+    )
+    async def remove_rule(
+        self,
+        interaction: discord.Interaction,
+        rule_id: app_commands.Range[int, 1, 999999999],
+    ) -> None:
+        await self._defer_ephemeral(interaction)
+        await self._ensure_guild(interaction)
+
+        rule = await self.repository.get_rule(rule_id)
+        if rule is None or rule.guild_id != interaction.guild_id:
+            rules = await self.repository.list_rules(interaction.guild_id)
+            if not rules:
+                message = "Nenhuma regra de analise por IA esta configurada neste servidor."
+            else:
+                configured_rules = ", ".join(
+                    f"{item.id}:{item.rule_type}/{item.severity}" for item in rules
+                )
+                message = (
+                    f"A regra `{rule_id}` nao esta configurada neste servidor. "
+                    f"Regras atuais: {configured_rules}."
+                )
+            await interaction.followup.send(message, ephemeral=True)
+            return
+
+        await self.repository.soft_delete_rule(rule_id)
+
+        await interaction.followup.send(
+            f"Regra `{rule.id}` removida: `{rule.rule_type}` com acao `{rule.action_type}`.",
+            ephemeral=True,
+        )
+
+    @app_commands.command(
+        name="settings",
+        description="Exibir a configuracao atual de analise por IA para este servidor",
+    )
+    async def settings(self, interaction: discord.Interaction) -> None:
+        await self._defer_ephemeral(interaction)
+        await self._ensure_guild(interaction)
 
         guild_id = interaction.guild_id
         guild = await self.repository.get_guild(guild_id)

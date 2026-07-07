@@ -131,7 +131,8 @@ class GuildRepository(BaseRepository):
             await connection.execute(
                 """
                 UPDATE guild
-                SET deleted_at = CURRENT_TIMESTAMP,
+                SET is_enabled = 0,
+                    deleted_at = CURRENT_TIMESTAMP,
                     updated_at = CURRENT_TIMESTAMP
                 WHERE id = ? AND deleted_at IS NULL
                 """,
