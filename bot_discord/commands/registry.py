@@ -1,0 +1,25 @@
+from discord import app_commands
+from discord.ext import commands
+
+from bot_discord.commands.groups.ai_analysis import AiAnalysisAdminGroup
+from bot_discord.commands.prefix.ping import ping as prefix_ping
+from bot_discord.commands.slash.ping import ping
+from repositories.ai_analysis.ai_analysis_repository import AiAnalysisRepository
+
+
+class CommandRegistry:
+
+    @staticmethod
+    def tree(
+        ai_analysis_repository: AiAnalysisRepository,
+    ) -> list[app_commands.Command | app_commands.Group]:
+        return [
+            ping,
+            AiAnalysisAdminGroup(ai_analysis_repository),
+        ]
+
+    @staticmethod
+    def prefix() -> list[commands.Command]:
+        return [
+            prefix_ping,
+        ]

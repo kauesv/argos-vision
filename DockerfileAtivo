@@ -1,0 +1,37 @@
+FROM python:3.14.6
+
+WORKDIR /bot/app
+COPY . /bot/app
+
+# Cria usuário não-root
+RUN useradd --create-home --shell /bin/bash app && \
+    mkdir -p /bot/app && \
+    chown -R app:app /bot/app
+
+# Instala as dependências
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends \
+        nano \
+        tzdata && \
+    # limpar o cache do apt.
+    rm -rf /var/lib/apt/lists/*
+
+# Instala o watchdog para hot reload
+RUN pip install --upgrade pip && \
+    pip install --no-cache-dir -r requirements.txt && \
+    # pip install --no-cache-dir -e pyproject.toml && \
+    pip install watchdog[watchmedo]
+
+# Configura o fuso horário
+RUN ln -snf /usr/share/zoneinfo/America/Sao_Paulo /etc/localtime && \
+    echo "America/Sao_Paulo" > /etc/timezone
+ENV TZ=America/Sao_Paulo
+
+# Configurações do Python
+ENV PYTHONDONTWRITEBYTECODE=1
+ENV PYTHONUNBUFFERED=1
+ENV PYTHONPATH="/bot/app"
+ENV PIP_ROOT_USER_ACTION=ignore
+
+# Mantém o container rodando com auto-restart ativo
+CMD ["watchmedo", "auto-restart", "--directory=.", "--pattern=*.py", "--recursive", "--", "tail", "-f", "/dev/null"]

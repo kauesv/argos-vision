@@ -1,0 +1,32 @@
+import discord
+from discord.ext import commands
+from repositories.ai_analysis.ai_analysis_repository import AiAnalysisRepository
+
+
+class ArgosVisionBot(commands.Bot):
+    """Bot do Discord"""
+
+    def __init__(self, ai_analysis_repository: AiAnalysisRepository) -> None:
+        intents = discord.Intents.default()
+        intents.guilds = True
+        intents.messages = True
+        intents.message_content = True
+        intents.members = True
+        intents.reactions = True
+
+        super().__init__(command_prefix="av!", intents=intents)
+
+        self.ai_analysis_repository = ai_analysis_repository
+
+    async def setup_hook(self) -> None:
+        from bot_discord.commands.registry import CommandRegistry
+        from bot_discord.events.registry import register_all
+
+        for command in CommandRegistry.tree(self.ai_analysis_repository):
+            self.tree.add_command(command)
+
+        for command in CommandRegistry.prefix():
+            self.add_command(command)
+
+        register_all(self)
+        await self.tree.sync()

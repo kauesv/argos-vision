@@ -1,0 +1,11 @@
+services:
+  bot:
+    build:
+      context: .
+      dockerfile: DockerfileAtivo
+    container_name: bot
+    restart: on-failure
+    ports:
+      - "8080:8080"
+    env_file:
+      - ./.env
