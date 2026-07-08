@@ -20,7 +20,8 @@ class ArgosVisionBot(commands.Bot):
 
     async def setup_hook(self) -> None:
         from bot_discord.commands.registry import CommandRegistry
-        from bot_discord.events.registry import register_all
+        from bot_discord.events.registry import register_all as register_events
+        from bot_discord.tasks.registry import register_all as register_tasks
 
         for command in CommandRegistry.tree(self.ai_analysis_repository):
             self.tree.add_command(command)
@@ -28,5 +29,6 @@ class ArgosVisionBot(commands.Bot):
         for command in CommandRegistry.prefix():
             self.add_command(command)
 
-        register_all(self)
+        register_events(self)
+        register_tasks(self)
         await self.tree.sync()
