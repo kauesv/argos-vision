@@ -86,6 +86,12 @@ def _serialize_message(message: discord.Message) -> dict[str, object]:
 
 @tasks.loop(minutes=1)
 async def ai_analysis_collection_loop() -> None:
+    """
+    Loop task responsável por coletar mensagens de canais configurados para análise de IA em intervalos definidos.
+    Para cada configuração de canal, verifica se já passou o tempo suficiente desde a última mensagem analisada.
+    Caso não tenha passado o período, sinaliza no log e pula para a próxima configuração(Canal).
+    """
+    # print(f"Task: ai_analysis_collection_loop")
     bot = ai_analysis_collection_loop.__bot  # type: ignore[attr-defined]
     now = datetime.now(UTC)
     configs = await bot.ai_analysis_repository.list_channel_configs()
@@ -94,7 +100,11 @@ async def ai_analysis_collection_loop() -> None:
         if config.last_message_at is not None:
             elapsed_seconds = (now - config.last_message_at.astimezone(UTC)).total_seconds()
             if elapsed_seconds < config.collection_minutes * 60:
+                # print(f"[ai_analysis] Fora do horário de coleta para guild={config.guild_id} channel={config.channel_id}. "
+                #       f"Passaram-se apenas {elapsed_seconds/60:.1f} minutos, mínimo requerido: {config.collection_minutes} minutos.")
                 continue
+            # else:
+            #     print(f"[ai_analysis] Dentro do horário de coleta para guild={config.guild_id} channel={config.channel_id}.")
 
         channel = await _resolve_channel(bot, config)
         if channel is None:
