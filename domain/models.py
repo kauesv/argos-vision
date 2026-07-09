@@ -4,6 +4,8 @@ from typing import Literal
 
 
 SeverityLevel = Literal["low", "medium", "high"]
+BatchStatus = Literal["pending", "processing", "processed", "failed"]
+BatchTriggerType = Literal["scheduled", "manual_reprocess", "retry", "unknown"]
 
 
 @dataclass(slots=True)
@@ -66,5 +68,28 @@ class AIAnalysisRuleConfig:
     action_type: str = ""
     severity: SeverityLevel = "medium"
     deleted_at: datetime | None = None
+    updated_at: datetime | None = None
+    created_at: datetime | None = None
+
+
+@dataclass(slots=True)
+class AIAnalysisBatch:
+    id: int | None = None
+    guild_id: int = 0
+    channel_id: int = 0
+    queue_name: str | None = None
+    source_batch_id: int | None = None
+    start_message_at: datetime | None = None
+    end_message_at: datetime | None = None
+    message_count: int = 0
+    status: BatchStatus = "pending"
+    trigger_type: BatchTriggerType = "unknown"
+    attempt_count: int = 0
+    rq_job_id: str | None = None
+    error_type: str | None = None
+    error_message: str | None = None
+    processing_started_at: datetime | None = None
+    finished_at: datetime | None = None
+    processed_at: datetime | None = None
     updated_at: datetime | None = None
     created_at: datetime | None = None

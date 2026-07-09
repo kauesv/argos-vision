@@ -1,11 +1,12 @@
-from __future__ import annotations
-
 from datetime import UTC, datetime
 
 import discord
 from discord.ext import commands, tasks
 
-from domain.models import AIAnalysisChannelConfig
+from domain.models import AIAnalysisBatch, AIAnalysisChannelConfig
+from infrastructure.queue.registry import get_queue_definition_by_handler
+
+WORKER_HANDLER = "workers.ai_analysis_jobs.process_ai_analysis_batch"
 
 
 async def _resolve_channel(
@@ -45,6 +46,22 @@ async def _collect_messages(
 
     return messages, None
 
+
+async def _disable_channel_config(
+    bot: commands.Bot,
+    config: AIAnalysisChannelConfig,
+    *,
+    reason: str,
+) -> None:
+    await bot.ai_analysis_repository.soft_delete_channel_config(
+        config.guild_id,
+        config.channel_id,
+    )
+    print(
+        f"AI analysis disabled for guild {config.guild_id} "
+        f"channel {config.channel_id}: {reason}."
+    )
+
 def _serialize_attachment(attachment: discord.Attachment) -> dict[str, object]:
     return {
         "id": attachment.id,
@@ -82,6 +99,22 @@ def _serialize_message(message: discord.Message) -> dict[str, object]:
     }
 
 
+def _build_batch_payload(
+    config: AIAnalysisChannelConfig,
+    messages: list[discord.Message],
+) -> dict[str, object]:
+    return {
+        "guild_id": config.guild_id,
+        "channel_id": config.channel_id,
+        "collection_minutes": config.collection_minutes,
+        "last_message_at": (
+            config.last_message_at.isoformat() if config.last_message_at else None
+        ),
+        "collected_count": len(messages),
+        "messages": [_serialize_message(message) for message in messages],
+    }
+
+
 
 
 @tasks.loop(minutes=1)
@@ -97,6 +130,12 @@ async def ai_analysis_collection_loop() -> None:
     configs = await bot.ai_analysis_repository.list_channel_configs()
 
     for config in configs:
+        if await bot.ai_analysis_repository.has_inflight_batch_for_channel(
+            config.guild_id,
+            config.channel_id,
+        ):
+            continue
+
         if config.last_message_at is not None:
             elapsed_seconds = (now - config.last_message_at.astimezone(UTC)).total_seconds()
             if elapsed_seconds < config.collection_minutes * 60:
@@ -108,31 +147,73 @@ async def ai_analysis_collection_loop() -> None:
 
         channel = await _resolve_channel(bot, config)
         if channel is None:
-            print(
-                f"[ai_analysis] canal nao encontrado para guild={config.guild_id} channel={config.channel_id}"
+            await _disable_channel_config(
+                bot,
+                config,
+                reason="channel not found or no longer visible to the bot",
             )
             continue
 
-        messages, newest_message_at = await _collect_messages(channel, config.last_message_at)
+        try:
+            messages, newest_message_at = await _collect_messages(
+                channel,
+                config.last_message_at,
+            )
+        except discord.Forbidden:
+            await _disable_channel_config(
+                bot,
+                config,
+                reason="missing access when reading channel history",
+            )
+            continue
+        except discord.NotFound:
+            await _disable_channel_config(
+                bot,
+                config,
+                reason="channel no longer exists",
+            )
+            continue
+        except discord.HTTPException as exc:
+            print(
+                f"Failed to collect messages for guild {config.guild_id} "
+                f"channel {config.channel_id}: {exc}."
+            )
+            continue
 
-        print(
-            {
-                "guild_id": config.guild_id,
-                "channel_id": config.channel_id,
-                "collection_minutes": config.collection_minutes,
-                "last_message_at": (
-                    config.last_message_at.isoformat() if config.last_message_at else None
-                ),
-                "collected_count": len(messages),
-                "messages": [_serialize_message(message) for message in messages]
-            }
+        if not messages:
+            continue
+
+        payload = _build_batch_payload(config, messages)
+        queue_definition = get_queue_definition_by_handler(WORKER_HANDLER)
+        batch = await bot.ai_analysis_repository.create_batch(
+            AIAnalysisBatch(
+                guild_id=config.guild_id,
+                channel_id=config.channel_id,
+                queue_name=queue_definition.queue_name,
+                start_message_at=config.last_message_at,
+                end_message_at=newest_message_at or now,
+                message_count=len(messages),
+                status="pending",
+                trigger_type="scheduled",
+            )
         )
 
-        await bot.ai_analysis_repository.touch_last_message_at(
-            config.guild_id,
-            config.channel_id,
-            newest_message_at or now,
-        )
+        try:
+            job = await bot.queue_service.enqueue(
+                queue_definition.queue_name,
+                queue_definition.handler,
+                batch.id,
+                payload,
+            )
+        except Exception as exc:
+            await bot.ai_analysis_repository.mark_batch_failed(batch.id, str(exc))
+            print(
+                f"[ai_analysis] falha ao enfileirar batch={batch.id} "
+                f"guild={config.guild_id} channel={config.channel_id}: {exc}"
+            )
+            continue
+
+        await bot.ai_analysis_repository.set_batch_job_id(batch.id, job.id)
 
 
 @ai_analysis_collection_loop.before_loop

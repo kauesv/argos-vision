@@ -14,7 +14,9 @@ class Database:
 
         Path(self._db_path).parent.mkdir(parents=True, exist_ok=True)
         async with aiosqlite.connect(self._db_path) as connection:
-            await connection.execute("PRAGMA foreign_keys = ON")
+            await connection.execute("PRAGMA foreign_keys = ON")                                                                                                                                                             
+            # await connection.execute("PRAGMA journal_mode = WAL")
+            await connection.execute("PRAGMA busy_timeout = 5000")
             connection.row_factory = aiosqlite.Row
             yield connection
 

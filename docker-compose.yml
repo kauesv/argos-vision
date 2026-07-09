@@ -2,10 +2,57 @@ services:
   bot:
     build:
       context: .
-      dockerfile: DockerfileAtivo
+      dockerfile: Dockerfile
     container_name: bot
     restart: on-failure
     ports:
       - "8080:8080"
     env_file:
       - ./.env
+    command: python app.py
+    volumes:
+    #   - sqlite-data:/bot/app/database/data
+      - ./database/data:/bot/app/database/data
+    depends_on:
+      - redis
+
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: worker
+    restart: on-failure
+    env_file:
+      - ./.env
+    command: python worker.py
+    volumes:
+    #   - sqlite-data:/bot/app/database/data
+      - ./database/data:/bot/app/database/data
+    depends_on:
+      - redis
+
+  rq-dashboard:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: rq-dashboard
+    restart: on-failure
+    env_file:
+      - ./.env
+    command: rq-dashboard --redis-url redis://redis:6379/0 --bind 0.0.0.0 --port 9181 --json
+    ports:
+      - "9181:9181"
+    depends_on:
+      - redis
+
+  redis:
+    image: redis:7-alpine
+    container_name: redis
+    restart: unless-stopped
+    command: redis-server --appendonly yes --save 60 1000
+    volumes:
+      - redis-data:/data
+
+volumes:
+  redis-data:
+  # sqlite-data:

@@ -137,11 +137,13 @@ class ChannelRepository(BaseRepository):
                 SET last_message_at = ?,
                     updated_at = CURRENT_TIMESTAMP
                 WHERE guild_id = ? AND channel_id = ? AND deleted_at IS NULL
+                  AND (last_message_at IS NULL OR last_message_at < ?)
                 """,
                 (
                     self._serialize_datetime(last_message_at),
                     guild_id,
                     channel_id,
+                    self._serialize_datetime(last_message_at),
                 ),
             )
             await connection.commit()

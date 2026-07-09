@@ -1,12 +1,18 @@
 import discord
 from discord.ext import commands
+
+from infrastructure.queue.service import QueueService
 from repositories.ai_analysis.ai_analysis_repository import AiAnalysisRepository
 
 
 class ArgosVisionBot(commands.Bot):
     """Bot do Discord"""
 
-    def __init__(self, ai_analysis_repository: AiAnalysisRepository) -> None:
+    def __init__(
+        self,
+        ai_analysis_repository: AiAnalysisRepository,
+        queue_service: QueueService,
+    ) -> None:
         intents = discord.Intents.default()
         intents.guilds = True
         intents.messages = True
@@ -15,6 +21,7 @@ class ArgosVisionBot(commands.Bot):
         intents.reactions = True
 
         super().__init__(command_prefix="av!", intents=intents)
+        self.queue_service = queue_service
 
         self.ai_analysis_repository = ai_analysis_repository
 

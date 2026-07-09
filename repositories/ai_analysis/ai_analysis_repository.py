@@ -1,4 +1,5 @@
 from repositories.ai_analysis.audit import AuditRepository
+from repositories.ai_analysis.batch import BatchRepository
 from repositories.ai_analysis.channel import ChannelRepository
 from repositories.guild import GuildRepository
 from repositories.ai_analysis.platform import PlatformRepository
@@ -11,5 +12,6 @@ class AiAnalysisRepository(
     RuleRepository,
     AuditRepository,
     PlatformRepository,
+    BatchRepository,
 ):
     """Facade that exposes the repository operations used by the application."""

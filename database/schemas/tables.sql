@@ -63,3 +63,48 @@ CREATE TABLE IF NOT EXISTS ai_analysis_rule_config (
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (guild_id) REFERENCES guild(id) ON DELETE CASCADE
 );
+
+CREATE TABLE IF NOT EXISTS ai_analysis_batch (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    guild_id INTEGER NOT NULL,
+    channel_id INTEGER NOT NULL,
+    queue_name TEXT NULL,
+    source_batch_id INTEGER NULL,
+    start_message_at TEXT NULL,
+    end_message_at TEXT NULL,
+    message_count INTEGER NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('pending', 'processing', 'processed', 'failed')),
+    trigger_type TEXT NOT NULL DEFAULT 'unknown' CHECK (trigger_type IN ('scheduled', 'manual_reprocess', 'retry', 'unknown')),
+    attempt_count INTEGER NOT NULL DEFAULT 0,
+    rq_job_id TEXT NULL,
+    error_type TEXT NULL,
+    error_message TEXT NULL,
+    processing_started_at TEXT NULL,
+    finished_at TEXT NULL,
+    processed_at TEXT NULL,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (guild_id) REFERENCES guild(id) ON DELETE CASCADE,
+    FOREIGN KEY (source_batch_id) REFERENCES ai_analysis_batch(id) ON DELETE SET NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_ai_analysis_batch_rq_job_id
+    ON ai_analysis_batch (rq_job_id);
+
+CREATE INDEX IF NOT EXISTS idx_ai_analysis_batch_guild_id_id_desc
+    ON ai_analysis_batch (guild_id, id DESC);
+
+CREATE INDEX IF NOT EXISTS idx_ai_analysis_batch_status
+    ON ai_analysis_batch (status);
+
+CREATE INDEX IF NOT EXISTS idx_ai_analysis_batch_guild_id_status
+    ON ai_analysis_batch (guild_id, status);
+
+CREATE INDEX IF NOT EXISTS idx_ai_analysis_batch_queue_name
+    ON ai_analysis_batch (queue_name);
+
+CREATE INDEX IF NOT EXISTS idx_ai_analysis_batch_source_batch_id
+    ON ai_analysis_batch (source_batch_id);
+
+CREATE INDEX IF NOT EXISTS idx_ai_analysis_channel_config_guild_id_channel_id
+    ON ai_analysis_channel_config (guild_id, channel_id);
