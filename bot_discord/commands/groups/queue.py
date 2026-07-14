@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import json
 
 import discord
@@ -345,7 +343,7 @@ class QueueAdminGroup(app_commands.Group):
 
     @app_commands.command(
         name="purge",
-        description="Remove o batch do SQLite e tenta apagar tambem o job correspondente da fila.",
+        description="Remove o batch do PostgreSQL e tenta apagar tambem o job correspondente da fila.",
     )
     @app_commands.choices(queue_name=_queue_choices())
     async def purge(
@@ -395,7 +393,7 @@ class QueueAdminGroup(app_commands.Group):
         await self.repository.delete_batch(batch.id)
         await interaction.followup.send(
             (
-                f"Batch `{batch.id}` removido do SQLite para a fila `{resolved_queue_name}`. "
+                f"Batch `{batch.id}` removido do PostgreSQL para a fila `{resolved_queue_name}`. "
                 f"job_found={job_found} job_deleted={deleted_job} "
                 f"(job_found=false: job ausente/expirado; job_deleted=false: nada para remover no Redis)."
             ),

@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 from datetime import UTC, datetime
 
 from domain.models import AIAnalysisBatch, BatchStatus
@@ -54,6 +52,7 @@ class BatchRepository(BaseRepository):
                     processed_at
                 )
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                RETURNING id
                 """,
                 (
                     batch.guild_id,

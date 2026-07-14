@@ -1,8 +1,4 @@
-from __future__ import annotations
-
 from datetime import datetime
-
-from aiosqlite import Row
 
 from database.connection import Database
 
@@ -14,17 +10,17 @@ class BaseRepository:
         self._database = database
 
     @staticmethod
-    def _parse_datetime(value: str | None) -> datetime | None:
+    def _parse_datetime(value: datetime | str | None) -> datetime | None:
         if value is None:
             return None
+        if isinstance(value, datetime):
+            return value
         return datetime.fromisoformat(value)
 
     @staticmethod
-    def _serialize_datetime(value: datetime | None) -> str | None:
-        if value is None:
-            return None
-        return value.isoformat()
+    def _serialize_datetime(value: datetime | None) -> datetime | None:
+        return value
 
     @staticmethod
-    def _row_to_dict(row: Row | None) -> dict | None:
+    def _row_to_dict(row: object | None) -> dict | None:
         return dict(row) if row is not None else None

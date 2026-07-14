@@ -1,6 +1,6 @@
 # Argos Vision
 
-Bot de moderacao para Discord com coleta assíncrona de mensagens, persistência em SQLite e processamento desacoplado via Redis/RQ.
+Bot de moderacao para Discord com coleta assíncrona de mensagens, persistência em PostgreSQL e processamento desacoplado via Redis/RQ.
 
 O projeto hoje já cobre a base operacional para monitorar canais, registrar regras/configurações por servidor e enfileirar lotes de mensagens para análise. O worker ainda está em modo inicial: ele consome o payload, registra o ciclo do batch no banco e prepara o terreno para a integração real com provedores de IA.
 
@@ -8,7 +8,7 @@ O projeto hoje já cobre a base operacional para monitorar canais, registrar reg
 
 O runtime é dividido em três partes:
 
-1. `app.py`: sobe o bot Discord, inicializa o schema SQLite e registra comandos, eventos e tarefas.
+1. `app.py`: sobe o bot Discord, inicializa o schema PostgreSQL e registra comandos, eventos e tarefas.
 2. `bot_discord/tasks/ai_analysis_collection.py`: roda a cada minuto, coleta novas mensagens dos canais monitorados e cria batches.
 3. `worker.py` + `workers/ai_analysis_jobs.py`: consome jobs do Redis/RQ, marca o batch como `processing`/`processed` ou `failed` e atualiza o cursor de coleta do canal.
 
@@ -19,7 +19,7 @@ O runtime é dividido em três partes:
 - Configuração de canais de log por tipo de evento.
 - Cadastro de plataforma/modelo de IA por guild.
 - Cadastro de regras de análise com tipo de violação, ação e severidade.
-- Persistência de batches de mensagens em SQLite.
+- Persistência de batches de mensagens em PostgreSQL.
 - Enfileiramento assíncrono com Redis + RQ.
 - Comandos administrativos para inspeção, reprocessamento e purge de batches na fila.
 
@@ -37,7 +37,7 @@ O runtime é dividido em três partes:
 ### Camadas principais
 
 - `bot_discord/`: bot, comandos slash/prefix, eventos e tasks.
-- `database/`: conexão SQLite e schema.
+- `database/`: conexão PostgreSQL e schema.
 - `repositories/`: acesso a dados de guilds, canais, regras, plataformas, logs e batches.
 - `infrastructure/queue/`: registry de filas e adaptadores RQ.
 - `workers/`: handlers executados fora do processo principal do bot.
@@ -45,8 +45,7 @@ O runtime é dividido em três partes:
 
 ### Persistência
 
-- Banco principal: SQLite (`database/data/argos_vision.sqlite3` por padrão).
-- Journal mode: usa o modo padrao do SQLite.
+- Banco principal: PostgreSQL (`postgresql://postgres:postgres@postgres:5432/argos_vision` por padrão no Compose).
 - Fila: Redis.
 - Jobs: RQ com serialização JSON.
 
@@ -94,7 +93,7 @@ O arquivo `.env.example` documenta as variáveis aceitas:
 ```env
 DISCORD_TOKEN=""
 GUILD_ID=""
-SQLITE_PATH="database/data/argos_vision.sqlite3"
+DATABASE_URL="postgresql://postgres:postgres@localhost:5432/argos_vision"
 REDIS_URL="redis://redis:6379/0"
 RQ_JOB_TIMEOUT="300"
 RQ_RESULT_TTL="432000"
@@ -153,12 +152,13 @@ python worker.py
 
 ## Execução com Docker Compose
 
-O `docker-compose.yml` sobe quatro serviços:
+O `docker-compose.yml` sobe cinco serviços:
 
 - `bot`
 - `worker`
 - `rq-dashboard`
 - `redis`
+- `postgres`
 
 Subida:
 
@@ -173,7 +173,7 @@ Portas expostas:
 
 Volumes:
 
-- `sqlite-data`: arquivo SQLite compartilhado entre bot e worker
+- `postgres-data`: persistência do PostgreSQL
 - `redis-data`: persistência do Redis
 
 ## Banco de dados
@@ -189,12 +189,12 @@ Tabelas principais:
 - `ai_analysis_rule_config`
 - `ai_analysis_batch`
 
-O objeto `Database` também executa migrações incrementais simples para colunas novas em `ai_analysis_batch`, sem framework de migration dedicado.
+O schema e os indices sao aplicados no startup a partir de `database/schemas/tables.sql`, sem framework de migration dedicado.
 
 ## Dependências principais
 
 - `discord.py`
-- `aiosqlite`
+- `asyncpg`
 - `redis`
 - `rq`
 - `rq-dashboard`

@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 from domain.models import AIAnalysisPlatformConfig
 
 from repositories.base import BaseRepository

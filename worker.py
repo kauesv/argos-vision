@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import asyncio
 from pathlib import Path
 
@@ -12,7 +10,7 @@ from rq.serializers import JSONSerializer
 
 async def initialize_database() -> None:
     settings = get_settings()
-    database = Database(settings.sqlite_path)
+    database = Database(settings.database_url)
     schema_sql = Path("database/schemas/tables.sql").read_text(encoding="utf-8")
     await database.initialize(schema_sql)
 

@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 from domain.models import Guild
 
 from repositories.base import BaseRepository
@@ -61,7 +59,7 @@ class GuildRepository(BaseRepository):
                     guild.count_member,
                     guild.preferred_locale,
                     self._serialize_datetime(guild.date_time_created),
-                    int(guild.is_enabled),
+                    guild.is_enabled,
                     self._serialize_datetime(guild.deleted_at),
                 ),
             )
@@ -131,7 +129,7 @@ class GuildRepository(BaseRepository):
             await connection.execute(
                 """
                 UPDATE guild
-                SET is_enabled = 0,
+                SET is_enabled = FALSE,
                     deleted_at = CURRENT_TIMESTAMP,
                     updated_at = CURRENT_TIMESTAMP
                 WHERE id = ? AND deleted_at IS NULL

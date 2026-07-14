@@ -15,7 +15,7 @@ async def main() -> None:
     settings = get_settings()
 
     # Banco de dados
-    database = Database(settings.sqlite_path)
+    database = Database(settings.database_url)
     schema_sql = Path("database/schemas/tables.sql").read_text(encoding="utf-8")
     await database.initialize(schema_sql)
     ai_analysis_repository = AiAnalysisRepository(database)

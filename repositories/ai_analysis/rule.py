@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 from domain.models import AIAnalysisRuleConfig
 
 from repositories.base import BaseRepository
@@ -34,6 +32,7 @@ class RuleRepository(BaseRepository):
                         deleted_at
                     )
                     VALUES (?, ?, ?, ?, ?, ?)
+                    RETURNING id
                     """,
                     (
                         rule.guild_id,

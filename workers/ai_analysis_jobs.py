@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import asyncio
 from typing import Any
 
@@ -10,7 +8,7 @@ from repositories.ai_analysis.ai_analysis_repository import AiAnalysisRepository
 
 def process_ai_analysis_batch(batch_id: int, payload: dict[str, Any]) -> None:
     settings = get_settings()
-    repository = AiAnalysisRepository(Database(settings.sqlite_path))
+    repository = AiAnalysisRepository(Database(settings.database_url))
     batch = None
 
     try:
