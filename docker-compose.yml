@@ -31,20 +31,6 @@ services:
       redis:
         condition: service_started
 
-  rq-dashboard:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    container_name: rq-dashboard
-    restart: on-failure
-    env_file:
-      - ./.env
-    command: rq-dashboard --redis-url redis://redis:6379/0 --bind 0.0.0.0 --port 9181 --json
-    ports:
-      - "9181:9181"
-    depends_on:
-      - redis
-
   redis:
     image: redis:7-alpine
     container_name: redis

@@ -106,7 +106,7 @@ Notas:
 
 - `GUILD_ID` existe no exemplo, mas não é consumido pelo código atual.
 - `DISCORD_TOKEN` é obrigatório.
-- `REDIS_URL` precisa apontar para a mesma instância usada pelo bot, worker e dashboard.
+- `REDIS_URL` precisa apontar para a mesma instância usada pelo bot e pelo worker.
 
 ## Execução local
 
@@ -152,11 +152,10 @@ python worker.py
 
 ## Execução com Docker Compose
 
-O `docker-compose.yml` sobe cinco serviços:
+O `docker-compose.yml` sobe quatro serviços:
 
 - `bot`
 - `worker`
-- `rq-dashboard`
 - `redis`
 - `postgres`
 
@@ -169,7 +168,6 @@ docker compose up --build
 Portas expostas:
 
 - `8080`: mapeada no serviço `bot` hoje, embora a aplicação não exponha servidor HTTP.
-- `9181`: `rq-dashboard`
 
 Volumes:
 
@@ -197,7 +195,6 @@ O schema e os indices sao aplicados no startup a partir de `database/schemas/tab
 - `asyncpg`
 - `redis`
 - `rq`
-- `rq-dashboard`
 - `pydantic`
 - `pydantic-settings`
 
@@ -207,7 +204,6 @@ O schema e os indices sao aplicados no startup a partir de `database/schemas/tab
 
 - O worker ainda não chama nenhum provedor de IA; ele só registra o ciclo do batch e imprime os conteúdos coletados.
 - As configurações de plataforma e regras já são persistidas, mas ainda não dirigem decisões automatizadas de moderação.
-- O `rq-dashboard` está preparado para observabilidade operacional, mas o README não assume autenticação nem hardening adicionais.
 - Existe mapeamento de `GUILD_ID` no `.env.example`, porém essa variável não participa do runtime atual.
 - A porta `8080` no serviço `bot` parece reservada para uso futuro.
 
