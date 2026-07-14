@@ -1,47 +1,58 @@
 import asyncio
 from typing import Any
 
+from services.llms.ai_analysis import AIAnalysisService
 from config import get_settings
 from database.connection import Database
 from repositories.ai_analysis.ai_analysis_repository import AiAnalysisRepository
 
 
 def process_ai_analysis_batch(batch_id: int, payload: dict[str, Any]) -> None:
+    asyncio.run(_process_ai_analysis_batch(batch_id, payload))
+
+async def _process_ai_analysis_batch(batch_id: int, payload: dict[str, Any]) -> None:
     settings = get_settings()
-    repository = AiAnalysisRepository(Database(settings.database_url))
-    batch = None
+    async with Database(settings.database_url) as database:
+        repository = AiAnalysisRepository.build(database)
+        batch = None
 
-    try:
-        asyncio.run(repository.mark_batch_processing(batch_id))
-        batch = asyncio.run(repository.get_batch(batch_id))
-        if batch is None:
-            raise LookupError(f"Batch {batch_id} nao encontrado para processamento.")
+        try:
+            await repository.batches.mark_batch_processing(batch_id)
+            batch = await repository.batches.get_batch(batch_id)
+            if batch is None:
+                raise LookupError(f"Batch {batch_id} nao encontrado para processamento.")
 
-        contents = [
-            message["content"]
-            for message in payload.get("messages", [])
-            if message.get("content")
-        ]
-        print(
-            "[ai_analysis_worker] pegou o conteudo "
-            f"{contents or ['<sem texto>']} do batch={batch_id}"
-        )
+            # Obtem as regras
+            rules = await repository.rules.list_rules(batch.guild_id)
+            if not rules:
+                raise ValueError(f"Nenhuma regra de IA configurada para guild={batch.guild_id}.")
 
-        asyncio.run(repository.mark_batch_processed(batch_id))
-        if batch.end_message_at is not None:
-            asyncio.run(
-                repository.touch_last_message_at(
+            # Obtem o provider
+            platform_config = await repository.platforms.get_enabled_platform_config(batch.guild_id)
+            if platform_config is None:
+                raise ValueError(
+                    f"Nenhuma plataforma de IA ativa configurada para guild={batch.guild_id}."
+                )
+
+            ai_analysis_service = AIAnalysisService(platform_config=platform_config)
+            result = await ai_analysis_service.ainvoke(payload, rules)
+
+            print(
+                "[ai_analysis_worker] resultado do agente "
+                f"batch={batch_id}: {result.model_dump_json(indent=2, ensure_ascii=False)}"
+            )
+
+            await repository.batches.mark_batch_processed(batch_id)
+            if batch.end_message_at is not None:
+                await repository.channels.touch_last_message_at(
                     batch.guild_id,
                     batch.channel_id,
                     batch.end_message_at,
                 )
-            )
-    except Exception as exc:
-        asyncio.run(
-            repository.mark_batch_failed(
+        except Exception as exc:
+            await repository.batches.mark_batch_failed(
                 batch_id,
                 str(exc),
                 error_type=type(exc).__name__,
             )
-        )
-        raise
+            raise

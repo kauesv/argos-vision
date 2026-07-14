@@ -75,19 +75,41 @@ class Database:
 
     def __init__(self, database_url: str) -> None:
         self._database_url = database_url
+        self._pool: asyncpg.Pool | None = None
+
+    async def open(self) -> None:
+        if self._pool is None:
+            self._pool = await asyncpg.create_pool(self._database_url)
+
+    async def close(self) -> None:
+        if self._pool is not None:
+            await self._pool.close()
+            self._pool = None
+
+    async def __aenter__(self) -> "Database":
+        await self.open()
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb) -> None:
+        await self.close()
 
     @asynccontextmanager
     async def connect(self):
         """Abra uma conexão com acesso a linhas pelo nome da coluna."""
 
-        connection = await asyncpg.connect(self._database_url)
+        await self.open()
+        if self._pool is None:
+            raise RuntimeError("Database pool was not initialized.")
+
+        connection = await self._pool.acquire()
         try:
             yield Connection(connection)
         finally:
-            await connection.close()
+            await self._pool.release(connection)
 
     async def initialize(self, schema_sql: str) -> None:
         """Crie tabelas de banco de dados a partir do esquema fornecido."""
 
+        await self.open()
         async with self.connect() as connection:
             await connection.executescript(schema_sql)

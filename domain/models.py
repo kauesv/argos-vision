@@ -42,6 +42,7 @@ class AIAnalysisPlatformConfig:
     organization: str = ""
     model: str = ""
     api_key: str = ""
+    is_enabled: bool = True
     deleted_at: datetime | None = None
     updated_at: datetime | None = None
     created_at: datetime | None = None

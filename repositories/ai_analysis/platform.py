@@ -12,6 +12,7 @@ class PlatformRepository(BaseRepository):
             organization=row["organization"],
             model=row["model"],
             api_key=row["api_key"],
+            is_enabled=row["is_enabled"],
             deleted_at=cls._parse_datetime(row["deleted_at"]),
             updated_at=cls._parse_datetime(row["updated_at"]),
             created_at=cls._parse_datetime(row["created_at"]),
@@ -22,6 +23,17 @@ class PlatformRepository(BaseRepository):
         config: AIAnalysisPlatformConfig,
     ) -> AIAnalysisPlatformConfig:
         async with self._database.connect() as connection:
+            if config.is_enabled:
+                await connection.execute(
+                    """
+                    UPDATE ai_analysis_platform_config
+                    SET is_enabled = FALSE,
+                        updated_at = CURRENT_TIMESTAMP
+                    WHERE guild_id = ? AND deleted_at IS NULL
+                    """,
+                    (config.guild_id,),
+                )
+
             await connection.execute(
                 """
                 INSERT INTO ai_analysis_platform_config (
@@ -29,12 +41,14 @@ class PlatformRepository(BaseRepository):
                     organization,
                     model,
                     api_key,
+                    is_enabled,
                     deleted_at
                 )
-                VALUES (?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?)
                 ON CONFLICT(guild_id, organization) DO UPDATE SET
                     model = excluded.model,
                     api_key = excluded.api_key,
+                    is_enabled = excluded.is_enabled,
                     deleted_at = excluded.deleted_at,
                     updated_at = CURRENT_TIMESTAMP
                 """,
@@ -43,6 +57,7 @@ class PlatformRepository(BaseRepository):
                     config.organization,
                     config.model,
                     config.api_key,
+                    config.is_enabled,
                     self._serialize_datetime(config.deleted_at),
                 ),
             )
@@ -67,7 +82,7 @@ class PlatformRepository(BaseRepository):
         include_deleted: bool = False,
     ) -> AIAnalysisPlatformConfig | None:
         query = """
-            SELECT id, guild_id, organization, model, api_key, deleted_at, updated_at, created_at
+            SELECT id, guild_id, organization, model, api_key, is_enabled, deleted_at, updated_at, created_at
             FROM ai_analysis_platform_config
             WHERE guild_id = ? AND organization = ?
         """
@@ -80,6 +95,54 @@ class PlatformRepository(BaseRepository):
 
         return self._hydrate_platform_config(row) if row else None
 
+    async def get_enabled_platform_config(self, guild_id: int) -> AIAnalysisPlatformConfig | None:
+        async with self._database.connect() as connection:
+            cursor = await connection.execute(
+                """
+                SELECT id, guild_id, organization, model, api_key, is_enabled, deleted_at, updated_at, created_at
+                FROM ai_analysis_platform_config
+                WHERE guild_id = ? AND is_enabled = TRUE AND deleted_at IS NULL
+                ORDER BY updated_at DESC, id DESC
+                LIMIT 1
+                """,
+                (guild_id,),
+            )
+            row = await cursor.fetchone()
+
+        return self._hydrate_platform_config(row) if row else None
+
+    async def set_platform_enabled(
+        self,
+        guild_id: int,
+        organization: str,
+        *,
+        is_enabled: bool,
+    ) -> AIAnalysisPlatformConfig | None:
+        async with self._database.connect() as connection:
+            if is_enabled:
+                await connection.execute(
+                    """
+                    UPDATE ai_analysis_platform_config
+                    SET is_enabled = FALSE,
+                        updated_at = CURRENT_TIMESTAMP
+                    WHERE guild_id = ? AND deleted_at IS NULL
+                    """,
+                    (guild_id,),
+                )
+
+            await connection.execute(
+                """
+                UPDATE ai_analysis_platform_config
+                SET is_enabled = ?,
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE guild_id = ? AND organization = ? AND deleted_at IS NULL
+                """,
+                (is_enabled, guild_id, organization),
+            )
+            await connection.commit()
+
+        return await self.get_platform_config(guild_id, organization)
+
     async def list_platform_configs(
         self,
         guild_id: int | None = None,
@@ -87,7 +150,7 @@ class PlatformRepository(BaseRepository):
         include_deleted: bool = False,
     ) -> list[AIAnalysisPlatformConfig]:
         query = """
-            SELECT id, guild_id, organization, model, api_key, deleted_at, updated_at, created_at
+            SELECT id, guild_id, organization, model, api_key, is_enabled, deleted_at, updated_at, created_at
             FROM ai_analysis_platform_config
         """
         clauses: list[str] = []
@@ -113,6 +176,7 @@ class PlatformRepository(BaseRepository):
                 """
                 UPDATE ai_analysis_platform_config
                 SET deleted_at = CURRENT_TIMESTAMP,
+                    is_enabled = FALSE,
                     updated_at = CURRENT_TIMESTAMP
                 WHERE guild_id = ? AND organization = ? AND deleted_at IS NULL
                 """,

@@ -31,6 +31,7 @@ CREATE TABLE IF NOT EXISTS ai_analysis_platform_config (
     organization TEXT NOT NULL,
     model TEXT NOT NULL,
     api_key TEXT NOT NULL,
+    is_enabled BOOLEAN NOT NULL DEFAULT FALSE,
     deleted_at TIMESTAMPTZ NULL,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,

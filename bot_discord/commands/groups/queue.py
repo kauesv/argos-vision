@@ -58,7 +58,7 @@ class QueueAdminGroup(app_commands.Group):
         interaction: discord.Interaction,
         batch_id: int,
     ) -> AIAnalysisBatch | None:
-        batch = await self.repository.get_batch(batch_id)
+        batch = await self.repository.batches.get_batch(batch_id)
         if batch is None or batch.guild_id != interaction.guild_id:
             return None
         return batch
@@ -135,7 +135,7 @@ class QueueAdminGroup(app_commands.Group):
             await interaction.followup.send(str(exc), ephemeral=True)
             return
 
-        batches = await self.repository.list_batches_for_guild(
+        batches = await self.repository.batches.list_batches_for_guild(
             interaction.guild_id,
             limit=MAX_REPROCESSABLE_BATCHES,
         )
@@ -150,9 +150,17 @@ class QueueAdminGroup(app_commands.Group):
             )
             if job is None or job.payload is None or job.origin != resolved_queue_name:
                 continue
+
             lines.append(
-                f"{batch.id}. status=`{batch.status}` msgs={batch.message_count} job=`{batch.rq_job_id}`"
+                f"Batch ID=`{batch.id}` "
+                f"status=`{batch.status}` "
+                f"msgs=`{batch.message_count}` "
+                f"job=`{batch.rq_job_id}`"
             )
+
+            # lines.append(
+            #     f"{batch.id}. status=`{batch.status}` msgs={batch.message_count} job=`{batch.rq_job_id}`"
+            # )
 
         if not lines:
             await interaction.followup.send(
@@ -303,7 +311,7 @@ class QueueAdminGroup(app_commands.Group):
             )
             return
 
-        new_batch = await self.repository.create_batch(
+        new_batch = await self.repository.batches.create_batch(
             AIAnalysisBatch(
                 guild_id=source_batch.guild_id,
                 channel_id=source_batch.channel_id,
@@ -325,14 +333,14 @@ class QueueAdminGroup(app_commands.Group):
                 source_job.payload,
             )
         except Exception as exc:
-            await self.repository.mark_batch_failed(new_batch.id, str(exc))
+            await self.repository.batches.mark_batch_failed(new_batch.id, str(exc))
             await interaction.followup.send(
                 f"Falha ao reenfileirar batch `{batch_id}` na fila `{resolved_queue_name}`: {exc}",
                 ephemeral=True,
             )
             return
 
-        await self.repository.set_batch_job_id(new_batch.id, new_job.id)
+        await self.repository.batches.set_batch_job_id(new_batch.id, new_job.id)
         await interaction.followup.send(
             (
                 f"Batch `{batch_id}` reenfileirado na fila `{resolved_queue_name}` "
@@ -390,7 +398,7 @@ class QueueAdminGroup(app_commands.Group):
                     )
                     return
 
-        await self.repository.delete_batch(batch.id)
+        await self.repository.batches.delete_batch(batch.id)
         await interaction.followup.send(
             (
                 f"Batch `{batch.id}` removido do PostgreSQL para a fila `{resolved_queue_name}`. "

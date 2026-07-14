@@ -8,7 +8,9 @@ class LogType(StrEnum):
 
 class AIProvider(StrEnum):
     OPENAI = "OpenAI"
-    OTHER = "Other"
+    GOOGLE = "Google"
+    ANTHROPIC = "Anthropic"
+    OLLAMA = "Ollama"
 
 class Severity(StrEnum):
     LOW = "low"

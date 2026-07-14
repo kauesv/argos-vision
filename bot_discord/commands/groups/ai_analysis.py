@@ -72,7 +72,7 @@ class AiAnalysisAdminGroup(app_commands.Group):
         await self._defer_ephemeral(interaction)
         await self._ensure_guild(interaction)
 
-        config = await self.repository.upsert_channel_config(
+        config = await self.repository.channels.upsert_channel_config(
             AIAnalysisChannelConfig(
                 guild_id=interaction.guild_id,
                 channel_id=channel.id,
@@ -99,12 +99,12 @@ class AiAnalysisAdminGroup(app_commands.Group):
         await self._defer_ephemeral(interaction)
         await self._ensure_guild(interaction)
 
-        existing = await self.repository.get_channel_config(interaction.guild_id, channel.id)
+        existing = await self.repository.channels.get_channel_config(interaction.guild_id, channel.id)
         last_message_at = datetime.now(UTC)
         if existing and existing.last_message_at is not None:
             last_message_at = existing.last_message_at
 
-        config = await self.repository.upsert_channel_config(
+        config = await self.repository.channels.upsert_channel_config(
             AIAnalysisChannelConfig(
                 id=existing.id if existing else None,
                 guild_id=interaction.guild_id,
@@ -130,7 +130,7 @@ class AiAnalysisAdminGroup(app_commands.Group):
     ) -> None:
         await self._defer_ephemeral(interaction)
         await self._ensure_guild(interaction)
-        await self.repository.soft_delete_channel_config(interaction.guild_id, channel.id)
+        await self.repository.channels.soft_delete_channel_config(interaction.guild_id, channel.id)
         await interaction.followup.send(
             f"AI analysis disabled for {channel.mention}.",
             ephemeral=True,
@@ -150,7 +150,7 @@ class AiAnalysisAdminGroup(app_commands.Group):
         await self._defer_ephemeral(interaction)
         await self._ensure_guild(interaction)
 
-        config = await self.repository.upsert_log_channel_config(
+        config = await self.repository.audits.upsert_log_channel_config(
             AIAnalysisLogChannelConfig(
                 guild_id=interaction.guild_id,
                 channel_id=channel.id,
@@ -171,7 +171,7 @@ class AiAnalysisAdminGroup(app_commands.Group):
         await self._defer_ephemeral(interaction)
         await self._ensure_guild(interaction)
 
-        configs = await self.repository.list_log_channel_configs(interaction.guild_id)
+        configs = await self.repository.audits.list_log_channel_configs(interaction.guild_id)
         if not configs:
             await interaction.followup.send(
                 "Nenhum canal de log de analise de IA esta configurado neste servidor.",
@@ -180,7 +180,7 @@ class AiAnalysisAdminGroup(app_commands.Group):
             return
 
         lines = [
-            f"{index}. <#{config.channel_id}> (`{config.log_type}`)"
+            f"{index} - <#{config.channel_id}> (`{config.log_type}`)"
             for index, config in enumerate(configs, start=1)
         ]
         await interaction.followup.send(
@@ -202,13 +202,13 @@ class AiAnalysisAdminGroup(app_commands.Group):
         await self._defer_ephemeral(interaction)
         await self._ensure_guild(interaction)
 
-        config = await self.repository.get_log_channel_config(
+        config = await self.repository.audits.get_log_channel_config(
             interaction.guild_id,
             channel.id,
             log_type.value,
         )
         if config is None:
-            configs = await self.repository.list_log_channel_configs(interaction.guild_id)
+            configs = await self.repository.audits.list_log_channel_configs(interaction.guild_id)
             if not configs:
                 message = "Nenhum canal de log de analise de IA esta configurado neste servidor."
             else:
@@ -222,7 +222,7 @@ class AiAnalysisAdminGroup(app_commands.Group):
             await interaction.followup.send(message, ephemeral=True)
             return
 
-        await self.repository.soft_delete_log_channel_config(
+        await self.repository.audits.soft_delete_log_channel_config(
             config.guild_id,
             config.channel_id,
             config.log_type,
@@ -248,17 +248,95 @@ class AiAnalysisAdminGroup(app_commands.Group):
         await self._defer_ephemeral(interaction)
         await self._ensure_guild(interaction)
 
-        config = await self.repository.upsert_platform_config(
+        config = await self.repository.platforms.upsert_platform_config(
             AIAnalysisPlatformConfig(
                 guild_id=interaction.guild_id,
                 organization=organization.value,
                 model=model,
                 api_key=api_key,
+                is_enabled=True,
             )
         )
 
         await interaction.followup.send(
-            f"Platform `{config.organization}` configured with model `{config.model}`.",
+            f"Platform `{config.organization}` configured with model `{config.model}` and set as active.",
+            ephemeral=True,
+        )
+
+    @app_commands.command(
+        name="list_platforms",
+        description="Lista as plataformas de IA configuradas neste servidor",
+    )
+    async def list_platforms(self, interaction: discord.Interaction) -> None:
+        await self._defer_ephemeral(interaction)
+        await self._ensure_guild(interaction)
+
+        platform_configs = await self.repository.platforms.list_platform_configs(interaction.guild_id)
+        if not platform_configs:
+            await interaction.followup.send(
+                "Nenhuma plataforma de IA esta configurada neste servidor.",
+                ephemeral=True,
+            )
+            return
+
+        lines = [
+            (
+                f"{index} - `{config.organization}` | model `{config.model}` | "
+                f"{'ativa' if config.is_enabled else 'inativa'}"
+            )
+            for index, config in enumerate(platform_configs, start=1)
+        ]
+        await interaction.followup.send(
+            "Plataformas configuradas:\n" + "\n".join(lines),
+            ephemeral=True,
+        )
+
+    @app_commands.command(
+        name="set_platform_status",
+        description="Ativa ou desativa uma plataforma de IA ja configurada.",
+    )
+    @app_commands.choices(organization=AI_PROVIDER_CHOICES)
+    async def set_platform_status(
+        self,
+        interaction: discord.Interaction,
+        organization: app_commands.Choice[str],
+        is_enabled: bool,
+    ) -> None:
+        await self._defer_ephemeral(interaction)
+        await self._ensure_guild(interaction)
+
+        existing = await self.repository.platforms.get_platform_config(
+            interaction.guild_id,
+            organization.value,
+        )
+        if existing is None:
+            platform_configs = await self.repository.platforms.list_platform_configs(interaction.guild_id)
+            if not platform_configs:
+                message = "Nenhuma plataforma de IA esta configurada neste servidor."
+            else:
+                configured_platforms = ", ".join(
+                    f"{item.organization}:{item.model}" for item in platform_configs
+                )
+                message = (
+                    f"A plataforma `{organization.value}` nao esta configurada neste servidor. "
+                    f"Plataformas atuais: {configured_platforms}."
+                )
+            await interaction.followup.send(message, ephemeral=True)
+            return
+
+        updated = await self.repository.platforms.set_platform_enabled(
+            interaction.guild_id,
+            organization.value,
+            is_enabled=is_enabled,
+        )
+        if updated is None:
+            raise LookupError(
+                f"Platform config {interaction.guild_id}/{organization.value} nao foi encontrada apos atualizacao."
+            )
+
+        status = "ativa" if updated.is_enabled else "inativa"
+        await interaction.followup.send(
+            f"Platform `{updated.organization}` agora esta {status}.",
             ephemeral=True,
         )
 
@@ -282,7 +360,7 @@ class AiAnalysisAdminGroup(app_commands.Group):
         await self._defer_ephemeral(interaction)
         await self._ensure_guild(interaction)
 
-        rule = await self.repository.upsert_rule(
+        rule = await self.repository.rules.upsert_rule(
             AIAnalysisRuleConfig(
                 guild_id=interaction.guild_id,
                 rule_type=rule_type.value,
@@ -305,7 +383,7 @@ class AiAnalysisAdminGroup(app_commands.Group):
         await self._defer_ephemeral(interaction)
         await self._ensure_guild(interaction)
 
-        rules = await self.repository.list_rules(interaction.guild_id)
+        rules = await self.repository.rules.list_rules(interaction.guild_id)
         if not rules:
             await interaction.followup.send(
                 "Nenhuma regra de analise por IA esta configurada neste servidor.",
@@ -315,7 +393,7 @@ class AiAnalysisAdminGroup(app_commands.Group):
 
         lines = [
             (
-                f"{rule.id}. `{rule.rule_type}` | `{rule.action_type}` | `{rule.severity}`"
+                f"{rule.id} - `{rule.rule_type}` | `{rule.action_type}` | `{rule.severity}`"
                 f" - {rule.violation_description}"
             )
             for rule in rules
@@ -337,9 +415,9 @@ class AiAnalysisAdminGroup(app_commands.Group):
         await self._defer_ephemeral(interaction)
         await self._ensure_guild(interaction)
 
-        rule = await self.repository.get_rule(rule_id)
+        rule = await self.repository.rules.get_rule(rule_id)
         if rule is None or rule.guild_id != interaction.guild_id:
-            rules = await self.repository.list_rules(interaction.guild_id)
+            rules = await self.repository.rules.list_rules(interaction.guild_id)
             if not rules:
                 message = "Nenhuma regra de analise por IA esta configurada neste servidor."
             else:
@@ -353,7 +431,7 @@ class AiAnalysisAdminGroup(app_commands.Group):
             await interaction.followup.send(message, ephemeral=True)
             return
 
-        await self.repository.soft_delete_rule(rule_id)
+        await self.repository.rules.soft_delete_rule(rule_id)
 
         await interaction.followup.send(
             f"Regra `{rule.id}` removida: `{rule.rule_type}` com acao `{rule.action_type}`.",
@@ -369,11 +447,11 @@ class AiAnalysisAdminGroup(app_commands.Group):
         await self._ensure_guild(interaction)
 
         guild_id = interaction.guild_id
-        guild = await self.repository.get_guild(guild_id)
-        channel_configs = await self.repository.list_channel_configs(guild_id)
-        log_configs = await self.repository.list_log_channel_configs(guild_id)
-        platform_configs = await self.repository.list_platform_configs(guild_id)
-        rules = await self.repository.list_rules(guild_id)
+        guild = await self.repository.guilds.get_guild(guild_id)
+        channel_configs = await self.repository.channels.list_channel_configs(guild_id)
+        log_configs = await self.repository.audits.list_log_channel_configs(guild_id)
+        platform_configs = await self.repository.platforms.list_platform_configs(guild_id)
+        rules = await self.repository.rules.list_rules(guild_id)
 
         lines = [
             f"guild: {guild.name if guild else guild_id}",
@@ -405,7 +483,7 @@ class AiAnalysisAdminGroup(app_commands.Group):
             lines.append(
                 "platforms_preview: "
                 + ", ".join(
-                    f"{config.organization}:{config.model}"
+                    f"{config.organization}:{config.model}{' [active]' if config.is_enabled else ''}"
                     for config in platform_configs[:5]
                 )
             )

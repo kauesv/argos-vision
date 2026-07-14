@@ -69,7 +69,7 @@ async def sync_guild(
 ) -> Guild:
     """Persista os metadados atuais da guilda."""
 
-    persisted = await repository.upsert_guild(await build_guild_model(guild))
+    persisted = await repository.guilds.upsert_guild(await build_guild_model(guild))
     logging.info("Guild synchronized: %s (%s) [%s]", guild.name, guild.id, reason)
     return persisted
 
@@ -80,7 +80,7 @@ async def ensure_guild_exists(
 ) -> Guild:
     """Retorne uma guilda existente ou crie-a sob demanda como um mecanismo de segurança (fallback)."""
 
-    existing = await repository.get_guild(guild.id)
+    existing = await repository.guilds.get_guild(guild.id)
     if existing is not None:
         return existing
 

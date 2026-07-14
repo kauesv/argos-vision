@@ -53,7 +53,7 @@ async def _disable_channel_config(
     *,
     reason: str,
 ) -> None:
-    await bot.ai_analysis_repository.soft_delete_channel_config(
+    await bot.ai_analysis_repositories.channels.soft_delete_channel_config(
         config.guild_id,
         config.channel_id,
     )
@@ -127,10 +127,10 @@ async def ai_analysis_collection_loop() -> None:
     # print(f"Task: ai_analysis_collection_loop")
     bot = ai_analysis_collection_loop.__bot  # type: ignore[attr-defined]
     now = datetime.now(UTC)
-    configs = await bot.ai_analysis_repository.list_channel_configs()
+    configs = await bot.ai_analysis_repositories.channels.list_channel_configs()
 
     for config in configs:
-        if await bot.ai_analysis_repository.has_inflight_batch_for_channel(
+        if await bot.ai_analysis_repositories.batches.has_inflight_batch_for_channel(
             config.guild_id,
             config.channel_id,
         ):
@@ -185,7 +185,7 @@ async def ai_analysis_collection_loop() -> None:
 
         payload = _build_batch_payload(config, messages)
         queue_definition = get_queue_definition_by_handler(WORKER_HANDLER)
-        batch = await bot.ai_analysis_repository.create_batch(
+        batch = await bot.ai_analysis_repositories.batches.create_batch(
             AIAnalysisBatch(
                 guild_id=config.guild_id,
                 channel_id=config.channel_id,
@@ -206,14 +206,14 @@ async def ai_analysis_collection_loop() -> None:
                 payload,
             )
         except Exception as exc:
-            await bot.ai_analysis_repository.mark_batch_failed(batch.id, str(exc))
+            await bot.ai_analysis_repositories.batches.mark_batch_failed(batch.id, str(exc))
             print(
                 f"[ai_analysis] falha ao enfileirar batch={batch.id} "
                 f"guild={config.guild_id} channel={config.channel_id}: {exc}"
             )
             continue
 
-        await bot.ai_analysis_repository.set_batch_job_id(batch.id, job.id)
+        await bot.ai_analysis_repositories.batches.set_batch_job_id(batch.id, job.id)
 
 
 @ai_analysis_collection_loop.before_loop
