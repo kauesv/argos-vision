@@ -3,6 +3,7 @@ from datetime import UTC, datetime
 import discord
 from discord import app_commands
 
+from bot_discord.views.pagination import PaginatedEmbedView, paginate_lines
 from bot_discord.services.guild_sync import ensure_guild_exists
 from domain.choices import (
     RULE_TYPE_CHOICES,
@@ -183,10 +184,15 @@ class AiAnalysisAdminGroup(app_commands.Group):
             f"{index} - <#{config.channel_id}> (`{config.log_type}`)"
             for index, config in enumerate(configs, start=1)
         ]
-        await interaction.followup.send(
-            "Canais de log configurados:\n" + "\n".join(lines),
-            ephemeral=True,
+        view = PaginatedEmbedView(
+            author_id=interaction.user.id,
+            pages=paginate_lines(
+                title="Canais de log configurados",
+                lines=lines,
+                empty_message="Nenhum canal de log configurado.",
+            ),
         )
+        await view.send(interaction, ephemeral=True)
 
     @app_commands.command(
         name="remove_log_channel",
@@ -286,10 +292,15 @@ class AiAnalysisAdminGroup(app_commands.Group):
             )
             for index, config in enumerate(platform_configs, start=1)
         ]
-        await interaction.followup.send(
-            "Plataformas configuradas:\n" + "\n".join(lines),
-            ephemeral=True,
+        view = PaginatedEmbedView(
+            author_id=interaction.user.id,
+            pages=paginate_lines(
+                title="Plataformas configuradas",
+                lines=lines,
+                empty_message="Nenhuma plataforma configurada.",
+            ),
         )
+        await view.send(interaction, ephemeral=True)
 
     @app_commands.command(
         name="set_platform_status",
@@ -398,10 +409,15 @@ class AiAnalysisAdminGroup(app_commands.Group):
             )
             for rule in rules
         ]
-        await interaction.followup.send(
-            "Regras configuradas:\n" + "\n".join(lines),
-            ephemeral=True,
+        view = PaginatedEmbedView(
+            author_id=interaction.user.id,
+            pages=paginate_lines(
+                title="Regras configuradas",
+                lines=lines,
+                empty_message="Nenhuma regra configurada.",
+            ),
         )
+        await view.send(interaction, ephemeral=True)
 
     @app_commands.command(
         name="remove_rule",
@@ -497,4 +513,12 @@ class AiAnalysisAdminGroup(app_commands.Group):
                 )
             )
 
-        await interaction.followup.send("\n".join(lines), ephemeral=True)
+        view = PaginatedEmbedView(
+            author_id=interaction.user.id,
+            pages=paginate_lines(
+                title="Configuracao atual de analise por IA",
+                lines=lines,
+                empty_message="Nenhuma configuracao disponivel.",
+            ),
+        )
+        await view.send(interaction, ephemeral=True)

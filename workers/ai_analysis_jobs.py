@@ -15,6 +15,8 @@ async def _process_ai_analysis_batch(batch_id: int, payload: dict[str, Any]) -> 
     async with Database(settings.database_url) as database:
         repository = AiAnalysisRepository.build(database)
         batch = None
+        payload_with_batch = dict(payload)
+        payload_with_batch["batch_id"] = batch_id
 
         try:
             await repository.batches.mark_batch_processing(batch_id)
@@ -35,7 +37,7 @@ async def _process_ai_analysis_batch(batch_id: int, payload: dict[str, Any]) -> 
                 )
 
             ai_analysis_service = AIAnalysisService(platform_config=platform_config)
-            result = await ai_analysis_service.ainvoke(payload, rules)
+            result = await ai_analysis_service.ainvoke(payload_with_batch, rules)
 
             print(
                 "[ai_analysis_worker] resultado do agente "

@@ -303,6 +303,40 @@ class AIAnalysisService:
         model = build_ai_analysis_model(self.platform_config)
         return model.with_structured_output(AIAnalysisResult)
 
+    def _build_langsmith_config(
+        self,
+        queue_payload: Mapping[str, Any],
+    ) -> dict[str, Any]:
+        guild_id = queue_payload.get("guild_id")
+        channel_id = queue_payload.get("channel_id")
+        batch_id = queue_payload.get("batch_id")
+
+        metadata = {
+            "feature": "ai_analysis",
+            "guild_id": str(guild_id) if guild_id is not None else None,
+            "channel_id": str(channel_id) if channel_id is not None else None,
+            "batch_id": str(batch_id) if batch_id is not None else None,
+            "provider": self.platform_config.organization,
+            "model": self.platform_config.model,
+        }
+        metadata = {key: value for key, value in metadata.items() if value is not None}
+
+        tags = ["feature:ai_analysis"]
+        if guild_id is not None:
+            tags.append(f"guild:{guild_id}")
+        if channel_id is not None:
+            tags.append(f"channel:{channel_id}")
+        if batch_id is not None:
+            tags.append(f"batch:{batch_id}")
+        tags.append(f"provider:{self.platform_config.organization}")
+        tags.append(f"model:{self.platform_config.model}")
+
+        return {
+            "run_name": "ai_analysis_llm",
+            "metadata": metadata,
+            "tags": tags,
+        }
+
     @staticmethod
     def _build_prompt(
         queue_payload: Mapping[str, Any],
@@ -351,6 +385,7 @@ class AIAnalysisService:
             raise ValueError("The AI analysis agent requires at least one configured rule.")
 
         prompt = self._build_prompt(queue_payload, rules)
+        langsmith_config = self._build_langsmith_config(queue_payload)
         result = self.build_model().invoke(
             [
                 ("system", SYSTEM_PROMPT),
@@ -359,7 +394,8 @@ class AIAnalysisService:
                     "Analyze the batch below and return only the structured result.\n\n"
                     f"{prompt}",
                 ),
-            ]
+            ],
+            config=langsmith_config,
         )
         return result
 
@@ -372,6 +408,7 @@ class AIAnalysisService:
             raise ValueError("The AI analysis agent requires at least one configured rule.")
 
         prompt = self._build_prompt(queue_payload, rules)
+        langsmith_config = self._build_langsmith_config(queue_payload)
         result = await self.build_model().ainvoke(
             [
                 ("system", SYSTEM_PROMPT),
@@ -380,6 +417,7 @@ class AIAnalysisService:
                     "Analyze the batch below and return only the structured result.\n\n"
                     f"{prompt}",
                 ),
-            ]
+            ],
+            config=langsmith_config,
         )
         return result

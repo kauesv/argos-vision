@@ -3,12 +3,12 @@ import json
 import discord
 from discord import app_commands
 
+from bot_discord.views.pagination import PaginatedEmbedView, paginate_lines
 from domain.models import AIAnalysisBatch
 from infrastructure.queue.registry import build_queue_choices, get_queue_definition
 from repositories.ai_analysis.ai_analysis_repository import AiAnalysisRepository
 
 MAX_REPROCESSABLE_BATCHES = 250
-MAX_DISPLAYED_BATCHES = 25
 MAX_PAYLOAD_PREVIEW_CHARS = 1200
 MAX_DISCORD_MESSAGE_CHARS = 1900
 
@@ -169,11 +169,15 @@ class QueueAdminGroup(app_commands.Group):
             )
             return
 
-        await interaction.followup.send(
-            f"Batches reprocessaveis da fila `{resolved_queue_name}`:\n"
-            + "\n".join(lines[:MAX_DISPLAYED_BATCHES]),
-            ephemeral=True,
+        view = PaginatedEmbedView(
+            author_id=interaction.user.id,
+            pages=paginate_lines(
+                title=f"Batches reprocessaveis da fila `{resolved_queue_name}`",
+                lines=lines,
+                empty_message="Nenhum batch reprocessavel.",
+            ),
         )
+        await view.send(interaction, ephemeral=True)
 
     @app_commands.command(
         name="show",
