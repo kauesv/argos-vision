@@ -105,10 +105,10 @@ class AIUsageAdminGroup(app_commands.Group):
         await interaction.followup.send(self._render_report(report))
 
     @app_commands.command(
-        name="channel_report",
-        description="Publica no canal atual o consumo de IA deste canal.",
+        name="details_channel",
+        description="Detalhes do consumo de IA deste canal.",
     )
-    async def channel_report(
+    async def details_channel(
         self,
         interaction: discord.Interaction,
         hours: app_commands.Range[int, 1, 720] = 24,
@@ -124,8 +124,8 @@ class AIUsageAdminGroup(app_commands.Group):
         )
 
     @app_commands.command(
-        name="server_report",
-        description="Publica no canal atual o consumo de IA agregado do servidor.",
+        name="details_server",
+        description="Detalhes do consumo de IA agregado do servidor.",
     )
     async def server_report(
         self,

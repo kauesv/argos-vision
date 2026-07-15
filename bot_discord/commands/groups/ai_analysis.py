@@ -61,10 +61,10 @@ class AiAnalysisAdminGroup(app_commands.Group):
         return await ensure_guild_exists(self.repository, interaction.guild)
 
     @app_commands.command(
-        name="watch_channel",
+        name="channel_watch",
         description="Ativar a analise por IA para um canal de texto",
     )
-    async def watch_channel(
+    async def channel_watch(
         self,
         interaction: discord.Interaction,
         channel: discord.TextChannel,
@@ -88,10 +88,10 @@ class AiAnalysisAdminGroup(app_commands.Group):
         )
 
     @app_commands.command(
-        name="set_interval",
+        name="channel_interval",
         description="Atualize o intervalo de coleta para um canal monitorado.",
     )
-    async def set_interval(
+    async def channel_interval(
         self,
         interaction: discord.Interaction,
         channel: discord.TextChannel,
@@ -121,10 +121,10 @@ class AiAnalysisAdminGroup(app_commands.Group):
         )
 
     @app_commands.command(
-        name="unwatch_channel",
+        name="channel_unwatch",
         description="Desativar a analise por IA para um canal monitorado",
     )
-    async def unwatch_channel(
+    async def channel_unwatch(
         self,
         interaction: discord.Interaction,
         channel: discord.TextChannel,
@@ -138,11 +138,11 @@ class AiAnalysisAdminGroup(app_commands.Group):
         )
 
     @app_commands.command(
-        name="set_log_channel",
+        name="log_channel_add",
         description="Configure um canal para logs das analises da IA",
     )
     @app_commands.choices(log_type=LOG_TYPE_CHOICES)
-    async def set_log_channel(
+    async def log_channel_add(
         self,
         interaction: discord.Interaction,
         channel: discord.TextChannel,
@@ -165,10 +165,10 @@ class AiAnalysisAdminGroup(app_commands.Group):
         )
 
     @app_commands.command(
-        name="list_log_channels",
+        name="log_channels_list",
         description="Lista os canais de log de analise de IA configurados neste servidor",
     )
-    async def list_log_channels(self, interaction: discord.Interaction) -> None:
+    async def log_channels_list(self, interaction: discord.Interaction) -> None:
         await self._defer_ephemeral(interaction)
         await self._ensure_guild(interaction)
 
@@ -184,6 +184,7 @@ class AiAnalysisAdminGroup(app_commands.Group):
             f"{index} - <#{config.channel_id}> (`{config.log_type}`)"
             for index, config in enumerate(configs, start=1)
         ]
+
         view = PaginatedEmbedView(
             author_id=interaction.user.id,
             pages=paginate_lines(
@@ -195,11 +196,11 @@ class AiAnalysisAdminGroup(app_commands.Group):
         await view.send(interaction, ephemeral=True)
 
     @app_commands.command(
-        name="remove_log_channel",
+        name="log_channel_remove",
         description="Remove um canal especifico da lista de logs de analise de IA",
     )
     @app_commands.choices(log_type=LOG_TYPE_CHOICES)
-    async def remove_log_channel(
+    async def log_channel_remove(
         self,
         interaction: discord.Interaction,
         channel: discord.TextChannel,
@@ -240,11 +241,11 @@ class AiAnalysisAdminGroup(app_commands.Group):
         )
 
     @app_commands.command(
-        name="set_platform",
+        name="platform_add",
         description="Configure a plataforma de IA utilizada para a analise.",
     )
     @app_commands.choices(organization=AI_PROVIDER_CHOICES)
-    async def set_platform(
+    async def platform_add(
         self,
         interaction: discord.Interaction,
         organization: app_commands.Choice[str],
@@ -270,10 +271,10 @@ class AiAnalysisAdminGroup(app_commands.Group):
         )
 
     @app_commands.command(
-        name="list_platforms",
+        name="platforms_list",
         description="Lista as plataformas de IA configuradas neste servidor",
     )
-    async def list_platforms(self, interaction: discord.Interaction) -> None:
+    async def platforms_list(self, interaction: discord.Interaction) -> None:
         await self._defer_ephemeral(interaction)
         await self._ensure_guild(interaction)
 
@@ -287,10 +288,10 @@ class AiAnalysisAdminGroup(app_commands.Group):
 
         lines = [
             (
-                f"{index} - `{config.organization}` | model `{config.model}` | "
+                f"{config.id} - `{config.organization}` | model `{config.model}` | "
                 f"{'ativa' if config.is_enabled else 'inativa'}"
             )
-            for index, config in enumerate(platform_configs, start=1)
+            for config in platform_configs
         ]
         view = PaginatedEmbedView(
             author_id=interaction.user.id,
@@ -303,22 +304,21 @@ class AiAnalysisAdminGroup(app_commands.Group):
         await view.send(interaction, ephemeral=True)
 
     @app_commands.command(
-        name="set_platform_status",
+        name="platform_status_update",
         description="Ativa ou desativa uma plataforma de IA ja configurada.",
     )
-    @app_commands.choices(organization=AI_PROVIDER_CHOICES)
-    async def set_platform_status(
+    async def platform_status_update(
         self,
         interaction: discord.Interaction,
-        organization: app_commands.Choice[str],
+        platform_id: app_commands.Range[int, 1, 999999999],
         is_enabled: bool,
     ) -> None:
         await self._defer_ephemeral(interaction)
         await self._ensure_guild(interaction)
 
-        existing = await self.repository.platforms.get_platform_config(
+        existing = await self.repository.platforms.get_platform_config_by_id(
             interaction.guild_id,
-            organization.value,
+            platform_id,
         )
         if existing is None:
             platform_configs = await self.repository.platforms.list_platform_configs(interaction.guild_id)
@@ -326,33 +326,33 @@ class AiAnalysisAdminGroup(app_commands.Group):
                 message = "Nenhuma plataforma de IA esta configurada neste servidor."
             else:
                 configured_platforms = ", ".join(
-                    f"{item.organization}:{item.model}" for item in platform_configs
+                    f"{item.id}:{item.organization}/{item.model}" for item in platform_configs
                 )
                 message = (
-                    f"A plataforma `{organization.value}` nao esta configurada neste servidor. "
+                    f"A plataforma `{platform_id}` nao esta configurada neste servidor. "
                     f"Plataformas atuais: {configured_platforms}."
                 )
             await interaction.followup.send(message, ephemeral=True)
             return
 
-        updated = await self.repository.platforms.set_platform_enabled(
+        updated = await self.repository.platforms.set_platform_enabled_by_id(
             interaction.guild_id,
-            organization.value,
+            platform_id,
             is_enabled=is_enabled,
         )
         if updated is None:
             raise LookupError(
-                f"Platform config {interaction.guild_id}/{organization.value} nao foi encontrada apos atualizacao."
+                f"Platform config {interaction.guild_id}/{platform_id} nao foi encontrada apos atualizacao."
             )
 
         status = "ativa" if updated.is_enabled else "inativa"
         await interaction.followup.send(
-            f"Platform `{updated.organization}` agora esta {status}.",
+            f"Platform `{updated.id}` (`{updated.organization}` / `{updated.model}`) agora esta {status}.",
             ephemeral=True,
         )
 
     @app_commands.command(
-        name="add_rule",
+        name="rule_add",
         description="Criar uma regra de analise por IA",
     )
     @app_commands.choices(
@@ -360,7 +360,7 @@ class AiAnalysisAdminGroup(app_commands.Group):
         action_type=ACTION_CHOICES,
         severity=SEVERITY_CHOICES,
     )
-    async def add_rule(
+    async def rule_add(
         self,
         interaction: discord.Interaction,
         rule_type: app_commands.Choice[str],
@@ -387,10 +387,10 @@ class AiAnalysisAdminGroup(app_commands.Group):
         )
 
     @app_commands.command(
-        name="list_rules",
+        name="rules_list",
         description="Lista as regras de analise por IA configuradas neste servidor",
     )
-    async def list_rules(self, interaction: discord.Interaction) -> None:
+    async def rules_list(self, interaction: discord.Interaction) -> None:
         await self._defer_ephemeral(interaction)
         await self._ensure_guild(interaction)
 
@@ -420,10 +420,10 @@ class AiAnalysisAdminGroup(app_commands.Group):
         await view.send(interaction, ephemeral=True)
 
     @app_commands.command(
-        name="remove_rule",
+        name="rule_remove",
         description="Remove uma regra de analise por IA pelo ID",
     )
-    async def remove_rule(
+    async def rule_remove(
         self,
         interaction: discord.Interaction,
         rule_id: app_commands.Range[int, 1, 999999999],

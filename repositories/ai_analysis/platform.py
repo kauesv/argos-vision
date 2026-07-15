@@ -95,6 +95,27 @@ class PlatformRepository(BaseRepository):
 
         return self._hydrate_platform_config(row) if row else None
 
+    async def get_platform_config_by_id(
+        self,
+        guild_id: int,
+        platform_id: int,
+        *,
+        include_deleted: bool = False,
+    ) -> AIAnalysisPlatformConfig | None:
+        query = """
+            SELECT id, guild_id, organization, model, api_key, is_enabled, deleted_at, updated_at, created_at
+            FROM ai_analysis_platform_config
+            WHERE guild_id = ? AND id = ?
+        """
+        if not include_deleted:
+            query += " AND deleted_at IS NULL"
+
+        async with self._database.connect() as connection:
+            cursor = await connection.execute(query, (guild_id, platform_id))
+            row = await cursor.fetchone()
+
+        return self._hydrate_platform_config(row) if row else None
+
     async def get_enabled_platform_config(self, guild_id: int) -> AIAnalysisPlatformConfig | None:
         async with self._database.connect() as connection:
             cursor = await connection.execute(
@@ -143,6 +164,38 @@ class PlatformRepository(BaseRepository):
 
         return await self.get_platform_config(guild_id, organization)
 
+    async def set_platform_enabled_by_id(
+        self,
+        guild_id: int,
+        platform_id: int,
+        *,
+        is_enabled: bool,
+    ) -> AIAnalysisPlatformConfig | None:
+        async with self._database.connect() as connection:
+            if is_enabled:
+                await connection.execute(
+                    """
+                    UPDATE ai_analysis_platform_config
+                    SET is_enabled = FALSE,
+                        updated_at = CURRENT_TIMESTAMP
+                    WHERE guild_id = ? AND deleted_at IS NULL
+                    """,
+                    (guild_id,),
+                )
+
+            await connection.execute(
+                """
+                UPDATE ai_analysis_platform_config
+                SET is_enabled = ?,
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE guild_id = ? AND id = ? AND deleted_at IS NULL
+                """,
+                (is_enabled, guild_id, platform_id),
+            )
+            await connection.commit()
+
+        return await self.get_platform_config_by_id(guild_id, platform_id)
+
     async def list_platform_configs(
         self,
         guild_id: int | None = None,
@@ -162,7 +215,7 @@ class PlatformRepository(BaseRepository):
             clauses.append("deleted_at IS NULL")
         if clauses:
             query += " WHERE " + " AND ".join(clauses)
-        query += " ORDER BY guild_id, organization"
+        query += " ORDER BY guild_id, id"
 
         async with self._database.connect() as connection:
             cursor = await connection.execute(query, tuple(params))
