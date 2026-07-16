@@ -43,7 +43,12 @@ async def _fetch_guild_invites(guild: discord.Guild) -> list[dict[str, object | 
     ]
 
 
-async def build_guild_model(guild: discord.Guild) -> Guild:
+async def build_guild_model(
+    guild: discord.Guild,
+    *,
+    is_enabled: bool = True,
+    ai_analysis_enabled: bool = False,
+) -> Guild:
     """Mapeie os metadados da guilda do Discord para o modelo de guilda persistido."""
 
     invites = await _fetch_guild_invites(guild)
@@ -57,7 +62,8 @@ async def build_guild_model(guild: discord.Guild) -> Guild:
         count_member=guild.member_count,
         preferred_locale=str(guild.preferred_locale),
         date_time_created=guild.created_at,
-        is_enabled=True,
+        is_enabled=is_enabled,
+        ai_analysis_enabled=ai_analysis_enabled,
     )
 
 
@@ -69,7 +75,16 @@ async def sync_guild(
 ) -> Guild:
     """Persista os metadados atuais da guilda."""
 
-    persisted = await repository.guilds.upsert_guild(await build_guild_model(guild))
+    existing = await repository.guilds.get_guild(guild.id, include_deleted=True)
+    is_enabled = existing.is_enabled if existing is not None else True
+    ai_analysis_enabled = existing.ai_analysis_enabled if existing is not None else False
+    persisted = await repository.guilds.upsert_guild(
+        await build_guild_model(
+            guild,
+            is_enabled=is_enabled,
+            ai_analysis_enabled=ai_analysis_enabled,
+        )
+    )
     logging.info("Guild synchronized: %s (%s) [%s]", guild.name, guild.id, reason)
     return persisted
 

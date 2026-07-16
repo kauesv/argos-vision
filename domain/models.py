@@ -19,6 +19,7 @@ class Guild:
     preferred_locale: str | None = None
     date_time_created: datetime | None = None
     is_enabled: bool = True
+    ai_analysis_enabled: bool = False
     deleted_at: datetime | None = None
     updated_at: datetime | None = None
     created_at: datetime | None = None

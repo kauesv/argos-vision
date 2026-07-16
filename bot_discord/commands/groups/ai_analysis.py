@@ -4,7 +4,9 @@ import discord
 from discord import app_commands
 
 from bot_discord.commands.support.admin_group import BaseAdminGroup
+from bot_discord.services.ai_analysis_setup import AIAnalysisSetupService
 from bot_discord.views.pagination import PaginatedEmbedView, paginate_lines
+from bot_discord.views.ai_analysis_settings import AIAnalysisSettingsView
 from bot_discord.services.guild_sync import ensure_guild_exists
 from domain.choices import (
     RULE_TYPE_CHOICES,
@@ -35,6 +37,25 @@ class AiAnalysisAdminGroup(BaseAdminGroup):
             log_scope="ai_analysis",
         )
         self.repository = repository
+        self.setup_service = AIAnalysisSetupService(repository)
+
+    async def _build_setup_progress_message(self, guild_id: int) -> str:
+        status = await self.setup_service.get_status(guild_id)
+        if not status.guild_enabled:
+            return "Guild inativa no sistema. O servico de analise por IA nao sera executado."
+        if not status.ai_analysis_enabled:
+            return (
+                f"Servico de analise por IA desativado neste servidor. "
+                f"Setup configurado: {status.completed_required_steps}/{status.total_required_steps}."
+            )
+        if status.is_ready:
+            return (
+                f"Setup obrigatorio concluido ({status.progress_label}). "
+                "A guild esta pronta para processar analises."
+            )
+
+        pending = "; ".join(status.missing_steps)
+        return f"Setup obrigatorio: {status.progress_label}. Pendencias: {pending}."
 
     async def _ensure_guild(self, interaction: discord.Interaction) -> Guild:
         """Garante a existência da guild no banco como fallback defensivo."""
@@ -67,7 +88,10 @@ class AiAnalysisAdminGroup(BaseAdminGroup):
         )
 
         await interaction.followup.send(
-            f"AI analysis enabled for {channel.mention} every {config.collection_minutes} minute(s).",
+            (
+                f"AI analysis enabled for {channel.mention} every {config.collection_minutes} minute(s). "
+                f"{await self._build_setup_progress_message(interaction.guild_id)}"
+            ),
             ephemeral=True,
         )
 
@@ -117,6 +141,11 @@ class AiAnalysisAdminGroup(BaseAdminGroup):
         if not await self._defer_ephemeral(interaction):
             return
         await self._ensure_guild(interaction)
+        guard = await self.setup_service.can_remove_channel(interaction.guild_id, channel.id)
+        if not guard.allowed:
+            await interaction.followup.send(guard.message, ephemeral=True)
+            return
+
         await self.repository.channels.soft_delete_channel_config(interaction.guild_id, channel.id)
         await interaction.followup.send(
             f"AI analysis disabled for {channel.mention}.",
@@ -256,7 +285,10 @@ class AiAnalysisAdminGroup(BaseAdminGroup):
         )
 
         await interaction.followup.send(
-            f"Platform `{config.organization}` configured with model `{config.model}` and set as active.",
+            (
+                f"Platform `{config.organization}` configured with model `{config.model}` and set as active. "
+                f"{await self._build_setup_progress_message(interaction.guild_id)}"
+            ),
             ephemeral=True,
         )
 
@@ -327,6 +359,15 @@ class AiAnalysisAdminGroup(BaseAdminGroup):
             await interaction.followup.send(message, ephemeral=True)
             return
 
+        if not is_enabled:
+            guard = await self.setup_service.can_disable_platform(
+                interaction.guild_id,
+                platform_id,
+            )
+            if not guard.allowed:
+                await interaction.followup.send(guard.message, ephemeral=True)
+                return
+
         updated = await self.repository.platforms.set_platform_enabled_by_id(
             interaction.guild_id,
             platform_id,
@@ -375,7 +416,10 @@ class AiAnalysisAdminGroup(BaseAdminGroup):
         )
 
         await interaction.followup.send(
-            f"Rule `{rule.rule_type}` saved with action `{rule.action_type}` and severity `{rule.severity}`.",
+            (
+                f"Rule `{rule.rule_type}` saved with action `{rule.action_type}` and severity `{rule.severity}`. "
+                f"{await self._build_setup_progress_message(interaction.guild_id)}"
+            ),
             ephemeral=True,
         )
 
@@ -442,6 +486,11 @@ class AiAnalysisAdminGroup(BaseAdminGroup):
             await interaction.followup.send(message, ephemeral=True)
             return
 
+        guard = await self.setup_service.can_remove_rule(interaction.guild_id, rule_id)
+        if not guard.allowed:
+            await interaction.followup.send(guard.message, ephemeral=True)
+            return
+
         await self.repository.rules.soft_delete_rule(rule_id)
 
         await interaction.followup.send(
@@ -457,64 +506,9 @@ class AiAnalysisAdminGroup(BaseAdminGroup):
         if not await self._defer_ephemeral(interaction):
             return
         await self._ensure_guild(interaction)
-
-        guild_id = interaction.guild_id
-        guild = await self.repository.guilds.get_guild(guild_id)
-        channel_configs = await self.repository.channels.list_channel_configs(guild_id)
-        log_configs = await self.repository.audits.list_log_channel_configs(guild_id)
-        platform_configs = await self.repository.platforms.list_platform_configs(guild_id)
-        rules = await self.repository.rules.list_rules(guild_id)
-
-        lines = [
-            f"guild: {guild.name if guild else guild_id}",
-            f"watched_channels: {len(channel_configs)}",
-            f"log_channels: {len(log_configs)}",
-            f"platforms: {len(platform_configs)}",
-            f"rules: {len(rules)}",
-        ]
-
-        if channel_configs:
-            lines.append(
-                "channels: "
-                + ", ".join(
-                    f"{config.channel_id} ({config.collection_minutes}m)"
-                    for config in channel_configs[:5]
-                )
-            )
-
-        if log_configs:
-            lines.append(
-                "logs: "
-                + ", ".join(
-                    f"{config.channel_id} ({config.log_type})"
-                    for config in log_configs[:5]
-                )
-            )
-
-        if platform_configs:
-            lines.append(
-                "platforms_preview: "
-                + ", ".join(
-                    f"{config.organization}:{config.model}{' [active]' if config.is_enabled else ''}"
-                    for config in platform_configs[:5]
-                )
-            )
-
-        if rules:
-            lines.append(
-                "rules_preview: "
-                + ", ".join(
-                    f"{rule.id}:{rule.rule_type}/{rule.severity}"
-                    for rule in rules[:5]
-                )
-            )
-
-        view = PaginatedEmbedView(
+        view = AIAnalysisSettingsView(
             author_id=interaction.user.id,
-            pages=paginate_lines(
-                title="Configuracao atual de analise por IA",
-                lines=lines,
-                empty_message="Nenhuma configuracao disponivel.",
-            ),
+            repository=self.repository,
+            guild_id=interaction.guild_id,
         )
-        await view.send(interaction, ephemeral=True)
+        await view.send(interaction)

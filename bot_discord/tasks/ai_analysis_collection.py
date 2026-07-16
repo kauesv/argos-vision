@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 import discord
 from discord.ext import commands, tasks
 
+from bot_discord.services.ai_analysis_setup import AIAnalysisSetupService
 from domain.models import AIAnalysisBatch, AIAnalysisChannelConfig
 from infrastructure.queue.registry import get_queue_definition_by_handler
 
@@ -131,8 +132,18 @@ async def ai_analysis_collection_loop() -> None:
     bot = ai_analysis_collection_loop.__bot  # type: ignore[attr-defined]
     now = datetime.now(UTC)
     configs = await bot.ai_analysis_repositories.channels.list_channel_configs()
+    setup_service = AIAnalysisSetupService(bot.ai_analysis_repositories)
+    readiness_by_guild: dict[int, bool] = {}
 
     for config in configs:
+        is_ready = readiness_by_guild.get(config.guild_id)
+        if is_ready is None:
+            is_ready = await setup_service.is_ready(config.guild_id)
+            readiness_by_guild[config.guild_id] = is_ready
+
+        if not is_ready:
+            continue
+
         if await bot.ai_analysis_repositories.batches.has_inflight_batch_for_channel(
             config.guild_id,
             config.channel_id,

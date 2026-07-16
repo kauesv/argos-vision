@@ -7,6 +7,7 @@ CREATE TABLE IF NOT EXISTS guild (
     count_member INTEGER NULL,
     preferred_locale TEXT,
     date_time_created TIMESTAMPTZ NULL,
+    ai_analysis_enabled BOOLEAN NOT NULL DEFAULT FALSE,
     is_enabled BOOLEAN NOT NULL DEFAULT TRUE,
     deleted_at TIMESTAMPTZ NULL,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
