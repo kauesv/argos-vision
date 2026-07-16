@@ -78,8 +78,21 @@ async def safe_edit_message(
     **kwargs: Any,
 ) -> bool:
     try:
-        await interaction.response.edit_message(**kwargs)
+        if interaction.response.is_done():
+            await interaction.edit_original_response(**kwargs)
+        else:
+            await interaction.response.edit_message(**kwargs)
         return True
     except (discord.NotFound, discord.HTTPException) as exc:
         log_interaction_failure(scope, interaction, action="edit_message", exc=exc)
         return False
+
+
+async def safe_refresh_view(
+    scope: str,
+    interaction: discord.Interaction,
+    view: discord.ui.View,
+    **kwargs: Any,
+) -> bool:
+    kwargs["view"] = view
+    return await safe_edit_message(scope, interaction, **kwargs)

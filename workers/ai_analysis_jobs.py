@@ -46,6 +46,10 @@ async def _process_ai_analysis_batch(batch_id: int, payload: dict[str, Any]) -> 
                 f"batch={batch_id}: {result.model_dump_json(indent=2, ensure_ascii=False)}"
             )
 
+            # ACTION
+
+            # RELATORIO - CANAL LOG
+
             await repository.batches.mark_batch_processed(batch_id)
             if batch.end_message_at is not None:
                 await repository.channels.touch_last_message_at(

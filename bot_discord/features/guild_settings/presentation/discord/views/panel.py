@@ -8,6 +8,7 @@ from bot_discord.features.ai_analysis.presentation.discord.views.settings import
 from bot_discord.features.guild_settings.application.services import GuildSettingsService
 from bot_discord.integrations.discord.ui.interaction import (
     safe_defer,
+    safe_refresh_view,
     safe_send_message,
 )
 
@@ -99,7 +100,12 @@ class GuildSettingsView(discord.ui.View):
         interaction: discord.Interaction,
         button: discord.ui.Button,
     ) -> None:
-        await interaction.response.edit_message(embed=await self._build_embed(), view=self)
+        await safe_refresh_view(
+            self._interaction_scope,
+            interaction,
+            self,
+            embed=await self._build_embed(),
+        )
 
     @discord.ui.button(label="Abrir AI Analysis", style=discord.ButtonStyle.secondary)
     async def open_ai_analysis_button(

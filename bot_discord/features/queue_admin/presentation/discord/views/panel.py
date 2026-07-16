@@ -7,8 +7,8 @@ from bot_discord.features.queue_admin.application.services import (
 from bot_discord.integrations.discord.choices import build_queue_choices
 from bot_discord.integrations.discord.ui.interaction import (
     safe_defer,
-    safe_edit_message,
     safe_followup_send,
+    safe_refresh_view,
     safe_send_message,
 )
 from domain.models import AIAnalysisBatch
@@ -38,11 +38,11 @@ class QueueSelect(discord.ui.Select["QueueManagementView"]):
         selected = self.values[0]
         self.view.selected_queue_name = None if selected == EMPTY_QUEUE_VALUE else selected
         self.view.selected_batch_id = None
-        await safe_edit_message(
+        await safe_refresh_view(
             self.view._interaction_scope,
             interaction,
+            self.view,
             embed=await self.view.build_embed(),
-            view=self.view,
         )
 
 
@@ -66,11 +66,11 @@ class BatchSelect(discord.ui.Select["QueueManagementView"]):
     async def callback(self, interaction: discord.Interaction) -> None:
         selected = self.values[0]
         self.view.selected_batch_id = None if selected == EMPTY_BATCH_VALUE else int(selected)
-        await safe_edit_message(
+        await safe_refresh_view(
             self.view._interaction_scope,
             interaction,
+            self.view,
             embed=await self.view.build_embed(),
-            view=self.view,
         )
 
 
@@ -211,11 +211,11 @@ class QueueManagementView(discord.ui.View):
 
     @discord.ui.button(label="Atualizar", style=discord.ButtonStyle.primary, row=2)
     async def refresh_button(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
-        await safe_edit_message(
+        await safe_refresh_view(
             self._interaction_scope,
             interaction,
+            self,
             embed=await self.build_embed(),
-            view=self,
         )
 
     @discord.ui.button(label="Mostrar detalhes", style=discord.ButtonStyle.secondary, row=2)

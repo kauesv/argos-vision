@@ -6,6 +6,7 @@ from bot_discord.features.ai_analysis.application.services import (
 )
 from bot_discord.integrations.discord.ui.interaction import (
     safe_followup_send,
+    safe_refresh_view,
     safe_send_message,
 )
 from bot_discord.integrations.discord.choices import (
@@ -270,7 +271,12 @@ class WatchChannelSelect(discord.ui.ChannelSelect["ChannelManagementView"]):
     async def callback(self, interaction: discord.Interaction) -> None:
         channel = self.values[0]
         self.view.selected_channel_id = channel.id
-        await interaction.response.edit_message(embed=await self.view.build_embed(), view=self.view)
+        await safe_refresh_view(
+            self.view._interaction_scope,
+            interaction,
+            self.view,
+            embed=await self.view.build_embed(),
+        )
 
 
 class ExistingWatchedChannelSelect(discord.ui.Select["ChannelManagementView"]):
@@ -284,7 +290,12 @@ class ExistingWatchedChannelSelect(discord.ui.Select["ChannelManagementView"]):
 
     async def callback(self, interaction: discord.Interaction) -> None:
         self.view.selected_existing_channel_id = int(self.values[0])
-        await interaction.response.edit_message(embed=await self.view.build_embed(), view=self.view)
+        await safe_refresh_view(
+            self.view._interaction_scope,
+            interaction,
+            self.view,
+            embed=await self.view.build_embed(),
+        )
 
 
 class LogChannelSelect(discord.ui.ChannelSelect["LogManagementView"]):
@@ -299,7 +310,12 @@ class LogChannelSelect(discord.ui.ChannelSelect["LogManagementView"]):
     async def callback(self, interaction: discord.Interaction) -> None:
         channel = self.values[0]
         self.view.selected_channel_id = channel.id
-        await interaction.response.edit_message(embed=await self.view.build_embed(), view=self.view)
+        await safe_refresh_view(
+            self.view._interaction_scope,
+            interaction,
+            self.view,
+            embed=await self.view.build_embed(),
+        )
 
 
 class LogTypeSelect(discord.ui.Select["LogManagementView"]):
@@ -313,7 +329,12 @@ class LogTypeSelect(discord.ui.Select["LogManagementView"]):
 
     async def callback(self, interaction: discord.Interaction) -> None:
         self.view.selected_log_type = self.values[0]
-        await interaction.response.edit_message(embed=await self.view.build_embed(), view=self.view)
+        await safe_refresh_view(
+            self.view._interaction_scope,
+            interaction,
+            self.view,
+            embed=await self.view.build_embed(),
+        )
 
 
 class ExistingLogConfigSelect(discord.ui.Select["LogManagementView"]):
@@ -329,7 +350,12 @@ class ExistingLogConfigSelect(discord.ui.Select["LogManagementView"]):
         channel_id, log_type = self.values[0].split(":", maxsplit=1)
         self.view.selected_existing_channel_id = int(channel_id)
         self.view.selected_existing_log_type = log_type
-        await interaction.response.edit_message(embed=await self.view.build_embed(), view=self.view)
+        await safe_refresh_view(
+            self.view._interaction_scope,
+            interaction,
+            self.view,
+            embed=await self.view.build_embed(),
+        )
 
 
 class ProviderSelect(discord.ui.Select["PlatformManagementView"]):
@@ -343,7 +369,12 @@ class ProviderSelect(discord.ui.Select["PlatformManagementView"]):
 
     async def callback(self, interaction: discord.Interaction) -> None:
         self.view.selected_provider = self.values[0]
-        await interaction.response.edit_message(embed=await self.view.build_embed(), view=self.view)
+        await safe_refresh_view(
+            self.view._interaction_scope,
+            interaction,
+            self.view,
+            embed=await self.view.build_embed(),
+        )
 
 
 class ExistingPlatformSelect(discord.ui.Select["PlatformManagementView"]):
@@ -357,7 +388,12 @@ class ExistingPlatformSelect(discord.ui.Select["PlatformManagementView"]):
 
     async def callback(self, interaction: discord.Interaction) -> None:
         self.view.selected_platform_id = int(self.values[0])
-        await interaction.response.edit_message(embed=await self.view.build_embed(), view=self.view)
+        await safe_refresh_view(
+            self.view._interaction_scope,
+            interaction,
+            self.view,
+            embed=await self.view.build_embed(),
+        )
 
 
 class RuleTypeSelect(discord.ui.Select["RuleManagementView"]):
@@ -371,7 +407,12 @@ class RuleTypeSelect(discord.ui.Select["RuleManagementView"]):
 
     async def callback(self, interaction: discord.Interaction) -> None:
         self.view.selected_rule_type = self.values[0]
-        await interaction.response.edit_message(embed=await self.view.build_embed(), view=self.view)
+        await safe_refresh_view(
+            self.view._interaction_scope,
+            interaction,
+            self.view,
+            embed=await self.view.build_embed(),
+        )
 
 
 class RuleActionSelect(discord.ui.Select["RuleManagementView"]):
@@ -385,7 +426,12 @@ class RuleActionSelect(discord.ui.Select["RuleManagementView"]):
 
     async def callback(self, interaction: discord.Interaction) -> None:
         self.view.selected_action_type = self.values[0]
-        await interaction.response.edit_message(embed=await self.view.build_embed(), view=self.view)
+        await safe_refresh_view(
+            self.view._interaction_scope,
+            interaction,
+            self.view,
+            embed=await self.view.build_embed(),
+        )
 
 
 class RuleSeveritySelect(discord.ui.Select["RuleManagementView"]):
@@ -399,7 +445,12 @@ class RuleSeveritySelect(discord.ui.Select["RuleManagementView"]):
 
     async def callback(self, interaction: discord.Interaction) -> None:
         self.view.selected_severity = self.values[0]
-        await interaction.response.edit_message(embed=await self.view.build_embed(), view=self.view)
+        await safe_refresh_view(
+            self.view._interaction_scope,
+            interaction,
+            self.view,
+            embed=await self.view.build_embed(),
+        )
 
 
 class ExistingRuleSelect(discord.ui.Select["RuleManagementView"]):
@@ -413,7 +464,12 @@ class ExistingRuleSelect(discord.ui.Select["RuleManagementView"]):
 
     async def callback(self, interaction: discord.Interaction) -> None:
         self.view.selected_rule_id = int(self.values[0])
-        await interaction.response.edit_message(embed=await self.view.build_embed(), view=self.view)
+        await safe_refresh_view(
+            self.view._interaction_scope,
+            interaction,
+            self.view,
+            embed=await self.view.build_embed(),
+        )
 
 
 class ChannelManagementView(ManagedView):
@@ -571,7 +627,12 @@ class ChannelManagementView(ManagedView):
         )
         self.selected_existing_channel_id = None
         await self.settings_view.refresh_message()
-        await interaction.response.edit_message(embed=await self.build_embed(), view=self)
+        await safe_refresh_view(
+            self._interaction_scope,
+            interaction,
+            self,
+            embed=await self.build_embed(),
+        )
         await interaction.followup.send("Canal removido do monitoramento.", ephemeral=True)
 
 
@@ -666,7 +727,12 @@ class LogManagementView(ManagedView):
             log_type=self.selected_log_type,
         )
         await self.settings_view.refresh_message()
-        await interaction.response.edit_message(embed=await self.build_embed(), view=self)
+        await safe_refresh_view(
+            self._interaction_scope,
+            interaction,
+            self,
+            embed=await self.build_embed(),
+        )
         await interaction.followup.send(
             f"Canal de log <#{config.channel_id}> configurado para `{config.log_type}`.",
             ephemeral=True,
@@ -693,7 +759,12 @@ class LogManagementView(ManagedView):
         self.selected_existing_channel_id = None
         self.selected_existing_log_type = None
         await self.settings_view.refresh_message()
-        await interaction.response.edit_message(embed=await self.build_embed(), view=self)
+        await safe_refresh_view(
+            self._interaction_scope,
+            interaction,
+            self,
+            embed=await self.build_embed(),
+        )
         await interaction.followup.send("Configuracao de log removida.", ephemeral=True)
 
 
@@ -829,7 +900,12 @@ class PlatformManagementView(ManagedView):
             return
 
         await self.settings_view.refresh_message()
-        await interaction.response.edit_message(embed=await self.build_embed(), view=self)
+        await safe_refresh_view(
+            self._interaction_scope,
+            interaction,
+            self,
+            embed=await self.build_embed(),
+        )
         await interaction.followup.send(
             f"Plataforma `{updated.organization}` agora esta {'ativa' if updated.is_enabled else 'inativa'}.",
             ephemeral=True,
@@ -956,7 +1032,12 @@ class RuleManagementView(ManagedView):
 
         self.selected_rule_id = None
         await self.settings_view.refresh_message()
-        await interaction.response.edit_message(embed=await self.build_embed(), view=self)
+        await safe_refresh_view(
+            self._interaction_scope,
+            interaction,
+            self,
+            embed=await self.build_embed(),
+        )
         await interaction.followup.send("Regra removida com sucesso.", ephemeral=True)
 
 
@@ -1074,7 +1155,12 @@ class AIAnalysisSettingsView(discord.ui.View):
         interaction: discord.Interaction,
         button: discord.ui.Button,
     ) -> None:
-        await interaction.response.edit_message(embed=await self._build_embed(), view=self)
+        await safe_refresh_view(
+            self._interaction_scope,
+            interaction,
+            self,
+            embed=await self._build_embed(),
+        )
 
     @discord.ui.button(label="Alternar servico", style=discord.ButtonStyle.secondary, row=0)
     async def toggle_service_button(
@@ -1095,7 +1181,12 @@ class AIAnalysisSettingsView(discord.ui.View):
             is_enabled=not status.ai_analysis_enabled,
         )
         action = "ativado" if updated.ai_analysis_enabled else "desativado"
-        await interaction.response.edit_message(embed=await self._build_embed(), view=self)
+        await safe_refresh_view(
+            self._interaction_scope,
+            interaction,
+            self,
+            embed=await self._build_embed(),
+        )
         await safe_followup_send(
             self._interaction_scope,
             interaction,

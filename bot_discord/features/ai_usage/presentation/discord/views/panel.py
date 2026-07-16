@@ -13,6 +13,7 @@ from bot_discord.features.ai_usage.application.services import (
 )
 from bot_discord.integrations.discord.ui.interaction import (
     safe_defer,
+    safe_refresh_view,
     safe_followup_send,
     safe_send_message,
 )
@@ -100,7 +101,12 @@ class PeriodSelect(discord.ui.Select["AIUsageReportView"]):
         self.view.period.period_type = self.values[0]
         if self.view.period.period_type != "month":
             self.view.period.year = None
-        await interaction.response.edit_message(embed=await self.view.build_embed(), view=self.view)
+        await safe_refresh_view(
+            self.view._interaction_scope,
+            interaction,
+            self.view,
+            embed=await self.view.build_embed(),
+        )
 
 
 class PlatformSelect(discord.ui.Select["AIUsageReportView"]):
@@ -123,7 +129,12 @@ class PlatformSelect(discord.ui.Select["AIUsageReportView"]):
         provider, model = self.values[0].split("|", maxsplit=1)
         self.view.selected_provider = provider
         self.view.selected_model = model
-        await interaction.response.edit_message(embed=await self.view.build_embed(), view=self.view)
+        await safe_refresh_view(
+            self.view._interaction_scope,
+            interaction,
+            self.view,
+            embed=await self.view.build_embed(),
+        )
 
 
 class PeriodModal(discord.ui.Modal, title="Configurar periodo do relatorio"):
@@ -165,7 +176,12 @@ class PeriodModal(discord.ui.Modal, title="Configurar periodo do relatorio"):
 
         self.view.period.value = value
         self.view.period.year = year
-        await interaction.response.edit_message(embed=await self.view.build_embed(), view=self.view)
+        await safe_refresh_view(
+            self.view._interaction_scope,
+            interaction,
+            self.view,
+            embed=await self.view.build_embed(),
+        )
 
 
 class AIUsageReportView(discord.ui.View):
