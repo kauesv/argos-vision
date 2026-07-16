@@ -5,8 +5,10 @@ import asyncio
 import discord
 from discord import app_commands
 
+from bot_discord.commands.support.admin_group import BaseAdminGroup
 from bot_discord.services.guild_sync import ensure_guild_exists
 from config import get_settings
+from domain.choices import AI_PROVIDER_CHOICES
 from repositories.ai_analysis.ai_analysis_repository import AiAnalysisRepository
 from services.langsmith_usage import (
     LangSmithUsageError,
@@ -16,27 +18,24 @@ from services.langsmith_usage import (
 )
 from utils.formatting import format_int_ptbr, format_money_usd
 
+PERIOD_TYPE_CHOICES = [
+    app_commands.Choice(name="hours", value="hours"),
+    app_commands.Choice(name="days", value="days"),
+    app_commands.Choice(name="month", value="month"),
+]
+
 
 @app_commands.guild_only()
 @app_commands.default_permissions(administrator=True)
-class AIUsageAdminGroup(app_commands.Group):
+class AIUsageAdminGroup(BaseAdminGroup):
     def __init__(self, repository: AiAnalysisRepository) -> None:
         super().__init__(
             name="ai_usage",
             description="Consultar consumo de tokens e custos da IA",
+            log_scope="ai_usage",
         )
         self.repository = repository
         self.usage_service = LangSmithUsageService(get_settings())
-
-    async def interaction_check(self, interaction: discord.Interaction) -> bool:
-        permissions = getattr(interaction.user, "guild_permissions", None)
-        if interaction.guild_id is None or permissions is None or not permissions.administrator:
-            await interaction.response.send_message(
-                "Administrator permission required.",
-                ephemeral=True,
-            )
-            return False
-        return True
 
     async def _ensure_guild(self, interaction: discord.Interaction) -> None:
         if interaction.guild is None or interaction.guild_id is None:
@@ -74,26 +73,36 @@ class AIUsageAdminGroup(app_commands.Group):
         self,
         interaction: discord.Interaction,
         *,
-        hours: int,
+        period_type: str,
+        value: int,
+        year: int | None = None,
         channel_id: int | None,
+        provider: str | None = None,
+        model: str | None = None,
+        ephemeral: bool = False,
         scope_label: str,
     ) -> None:
         if interaction.guild_id is None:
             raise RuntimeError("Guild context is required for this command.")
 
-        await interaction.response.defer(thinking=True)
+        if not await self._safe_defer(interaction, thinking=True, ephemeral=ephemeral):
+            return
         await self._ensure_guild(interaction)
 
         try:
             report = await asyncio.to_thread(
                 self.usage_service.build_report,
                 guild_id=interaction.guild_id,
-                hours=hours,
+                period_type=period_type,
+                value=value,
+                year=year,
                 channel_id=channel_id,
+                provider=provider,
+                model=model,
                 scope_label=scope_label,
             )
         except LangSmithUsageLimitError as exc:
-            await interaction.followup.send(str(exc))
+            await interaction.followup.send(str(exc), ephemeral=ephemeral)
             return
         except LangSmithUsageError as exc:
             await interaction.followup.send(
@@ -102,24 +111,33 @@ class AIUsageAdminGroup(app_commands.Group):
             )
             return
 
-        await interaction.followup.send(self._render_report(report))
+        await interaction.followup.send(
+            self._render_report(report),
+            ephemeral=ephemeral,
+        )
 
     @app_commands.command(
         name="details_channel",
         description="Detalhes do consumo de IA deste canal.",
     )
+    @app_commands.choices(period_type=PERIOD_TYPE_CHOICES)
     async def details_channel(
         self,
         interaction: discord.Interaction,
-        hours: app_commands.Range[int, 1, 720] = 24,
+        period_type: app_commands.Choice[str],
+        value: app_commands.Range[int, 1, 720],
+        year: app_commands.Range[int, 2000, 9999] | None = None,
     ) -> None:
         if interaction.channel is None:
             raise RuntimeError("Channel context is required for this command.")
 
         await self._send_report(
             interaction,
-            hours=hours,
+            period_type=period_type.value,
+            value=value,
+            year=year,
             channel_id=interaction.channel.id,
+            ephemeral=True,
             scope_label=f"canal #{interaction.channel}",
         )
 
@@ -127,15 +145,45 @@ class AIUsageAdminGroup(app_commands.Group):
         name="details_server",
         description="Detalhes do consumo de IA agregado do servidor.",
     )
+    @app_commands.choices(period_type=PERIOD_TYPE_CHOICES)
     async def server_report(
         self,
         interaction: discord.Interaction,
-        hours: app_commands.Range[int, 1, 720] = 24,
+        period_type: app_commands.Choice[str],
+        value: app_commands.Range[int, 1, 720],
+        year: app_commands.Range[int, 2000, 9999] | None = None,
     ) -> None:
         guild_name = interaction.guild.name if interaction.guild is not None else str(interaction.guild_id)
         await self._send_report(
             interaction,
-            hours=hours,
+            period_type=period_type.value,
+            value=value,
+            year=year,
             channel_id=None,
             scope_label=f"servidor {guild_name}",
+        )
+
+    @app_commands.command(
+        name="details_platform",
+        description="Detalhes do consumo de IA filtrando por provider e modelo.",
+    )
+    @app_commands.choices(provider=AI_PROVIDER_CHOICES, period_type=PERIOD_TYPE_CHOICES)
+    async def details_platform(
+        self,
+        interaction: discord.Interaction,
+        provider: app_commands.Choice[str],
+        model: app_commands.Range[str, 1, 120],
+        period_type: app_commands.Choice[str],
+        value: app_commands.Range[int, 1, 720],
+        year: app_commands.Range[int, 2000, 9999] | None = None,
+    ) -> None:
+        await self._send_report(
+            interaction,
+            period_type=period_type.value,
+            value=value,
+            year=year,
+            channel_id=None,
+            provider=provider.value,
+            model=model,
+            scope_label=f"provider `{provider.value}` / model `{model}`",
         )

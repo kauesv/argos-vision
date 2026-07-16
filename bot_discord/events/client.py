@@ -2,21 +2,52 @@ import logging
 
 from discord.ext import commands
 
+_gateway_state = {
+    "disconnect_count": 0,
+    "saw_disconnect": False,
+}
+
 
 async def on_ready() -> None:
+    if _gateway_state["saw_disconnect"]:
+        logging.info(
+            "Bot pronto novamente apos desconexao do gateway. user=%s user_id=%s disconnects=%s",
+            on_ready.__bot.user,
+            on_ready.__bot.user.id,
+            _gateway_state["disconnect_count"],
+        )
+        _gateway_state["saw_disconnect"] = False
+        return
+
     logging.info("Logado como %s | ID: %s", on_ready.__bot.user, on_ready.__bot.user.id)
 
 
 async def on_connect() -> None:
+    if _gateway_state["saw_disconnect"]:
+        logging.info(
+            "Gateway reconectado ao Discord apos desconexao. total_disconnects=%s",
+            _gateway_state["disconnect_count"],
+        )
+        return
+
     logging.info("Gateway conectado ao Discord.")
 
 
 async def on_disconnect() -> None:
-    logging.warning("Gateway desconectado do Discord.")
+    _gateway_state["disconnect_count"] += 1
+    _gateway_state["saw_disconnect"] = True
+    logging.warning(
+        "Gateway desconectado do Discord. total_disconnects=%s",
+        _gateway_state["disconnect_count"],
+    )
 
 
 async def on_resumed() -> None:
-    logging.info("Sessao do gateway retomada.")
+    logging.info(
+        "Sessao do gateway retomada. total_disconnects=%s",
+        _gateway_state["disconnect_count"],
+    )
+    _gateway_state["saw_disconnect"] = False
 
 
 async def on_error(event: str, *args, **kwargs) -> None:

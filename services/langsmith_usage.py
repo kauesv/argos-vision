@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from calendar import monthrange
 from decimal import Decimal
 
 from langsmith import Client
@@ -87,6 +88,8 @@ class LangSmithUsageService:
         *,
         guild_id: int,
         channel_id: int | None = None,
+        provider: str | None = None,
+        model: str | None = None,
     ) -> str:
         parts = [
             'has(tags, "feature:ai_analysis")',
@@ -94,20 +97,72 @@ class LangSmithUsageService:
         ]
         if channel_id is not None:
             parts.append(f'has(tags, "channel:{channel_id}")')
+        if provider:
+            parts.append(f'has(tags, "provider:{provider}")')
+        if model:
+            parts.append(f'has(tags, "model:{model}")')
         return f"and({', '.join(parts)})"
+
+    @staticmethod
+    def _resolve_period(
+        *,
+        period_type: str,
+        value: int,
+        year: int | None = None,
+    ) -> tuple[datetime, datetime]:
+        now = datetime.now(UTC)
+
+        if period_type == "hours":
+            return now - timedelta(hours=value), now
+
+        if period_type == "days":
+            return now - timedelta(days=value), now
+
+        if period_type != "month":
+            raise LangSmithUsageError(f"Tipo de periodo invalido: {period_type}")
+
+        if value < 1 or value > 12:
+            raise LangSmithUsageError("Para `month`, o valor deve estar entre 1 e 12.")
+
+        resolved_year = year or now.year
+        start_time = datetime(resolved_year, value, 1, tzinfo=UTC)
+        last_day = monthrange(resolved_year, value)[1]
+        end_time = datetime(
+            resolved_year,
+            value,
+            last_day,
+            23,
+            59,
+            59,
+            999999,
+            tzinfo=UTC,
+        )
+        return start_time, min(end_time, now)
 
     def build_report(
         self,
         *,
         guild_id: int,
-        hours: int,
+        period_type: str,
+        value: int,
+        year: int | None = None,
         channel_id: int | None = None,
+        provider: str | None = None,
+        model: str | None = None,
         scope_label: str,
     ) -> UsageReport:
         client = self._build_client()
-        end_time = datetime.now(UTC)
-        start_time = end_time - timedelta(hours=hours)
-        filter_query = self._build_filter(guild_id=guild_id, channel_id=channel_id)
+        start_time, end_time = self._resolve_period(
+            period_type=period_type,
+            value=value,
+            year=year,
+        )
+        filter_query = self._build_filter(
+            guild_id=guild_id,
+            channel_id=channel_id,
+            provider=provider,
+            model=model,
+        )
         try:
             stats = client.get_run_stats(
                 project_names=[self.settings.langsmith_project],
@@ -128,6 +183,8 @@ class LangSmithUsageService:
 
         per_model: dict[str, dict[str, Decimal | int]] = {}
         for run in runs:
+            if run.start_time is None or run.start_time > end_time:
+                continue
             model_name = "desconhecido"
             extra = run.extra or {}
             metadata = extra.get("metadata") if isinstance(extra, dict) else None

@@ -3,6 +3,7 @@ from datetime import UTC, datetime
 import discord
 from discord import app_commands
 
+from bot_discord.commands.support.admin_group import BaseAdminGroup
 from bot_discord.views.pagination import PaginatedEmbedView, paginate_lines
 from bot_discord.services.guild_sync import ensure_guild_exists
 from domain.choices import (
@@ -24,34 +25,16 @@ from repositories.ai_analysis.ai_analysis_repository import AiAnalysisRepository
 
 @app_commands.guild_only()
 @app_commands.default_permissions(administrator=True)
-class AiAnalysisAdminGroup(app_commands.Group):
+class AiAnalysisAdminGroup(BaseAdminGroup):
     """Administrative commands for AI analysis settings."""
 
     def __init__(self, repository: AiAnalysisRepository) -> None:
-        super().__init__(name="ai_analysis", description="Configure AI analysis for this server")
+        super().__init__(
+            name="ai_analysis",
+            description="Configure AI analysis for this server",
+            log_scope="ai_analysis",
+        )
         self.repository = repository
-
-    async def interaction_check(self, interaction: discord.Interaction) -> bool:
-        """Filtro automático executado antes de cada comando do grupo.
-
-            Ele verifica 3 coisas:
-                - Se a interação veio de um servidor (interaction.guild_id).
-                - Se o usuário tem guild_permissions.
-                - Se ele é administrador (permissions.administrator).
-        """
-        permissions = getattr(interaction.user, "guild_permissions", None)
-        if interaction.guild_id is None or permissions is None or not permissions.administrator:
-            await interaction.response.send_message(
-                "Administrator permission required.",
-                ephemeral=True,
-            )
-            return False
-        return True
-
-    async def _defer_ephemeral(self, interaction: discord.Interaction) -> None:
-        """Defere a resposta da interação de forma efêmera, se ainda não foi respondida, que vai responder depois se demorar."""
-        if not interaction.response.is_done():
-            await interaction.response.defer(ephemeral=True)
 
     async def _ensure_guild(self, interaction: discord.Interaction) -> Guild:
         """Garante a existência da guild no banco como fallback defensivo."""
@@ -70,7 +53,8 @@ class AiAnalysisAdminGroup(app_commands.Group):
         channel: discord.TextChannel,
         minutes: app_commands.Range[int, 1, 120] = 5,
     ) -> None:
-        await self._defer_ephemeral(interaction)
+        if not await self._defer_ephemeral(interaction):
+            return
         await self._ensure_guild(interaction)
 
         config = await self.repository.channels.upsert_channel_config(
@@ -97,7 +81,8 @@ class AiAnalysisAdminGroup(app_commands.Group):
         channel: discord.TextChannel,
         minutes: app_commands.Range[int, 1, 120],
     ) -> None:
-        await self._defer_ephemeral(interaction)
+        if not await self._defer_ephemeral(interaction):
+            return
         await self._ensure_guild(interaction)
 
         existing = await self.repository.channels.get_channel_config(interaction.guild_id, channel.id)
@@ -129,7 +114,8 @@ class AiAnalysisAdminGroup(app_commands.Group):
         interaction: discord.Interaction,
         channel: discord.TextChannel,
     ) -> None:
-        await self._defer_ephemeral(interaction)
+        if not await self._defer_ephemeral(interaction):
+            return
         await self._ensure_guild(interaction)
         await self.repository.channels.soft_delete_channel_config(interaction.guild_id, channel.id)
         await interaction.followup.send(
@@ -148,7 +134,8 @@ class AiAnalysisAdminGroup(app_commands.Group):
         channel: discord.TextChannel,
         log_type: app_commands.Choice[str],
     ) -> None:
-        await self._defer_ephemeral(interaction)
+        if not await self._defer_ephemeral(interaction):
+            return
         await self._ensure_guild(interaction)
 
         config = await self.repository.audits.upsert_log_channel_config(
@@ -169,7 +156,8 @@ class AiAnalysisAdminGroup(app_commands.Group):
         description="Lista os canais de log de analise de IA configurados neste servidor",
     )
     async def log_channels_list(self, interaction: discord.Interaction) -> None:
-        await self._defer_ephemeral(interaction)
+        if not await self._defer_ephemeral(interaction):
+            return
         await self._ensure_guild(interaction)
 
         configs = await self.repository.audits.list_log_channel_configs(interaction.guild_id)
@@ -206,7 +194,8 @@ class AiAnalysisAdminGroup(app_commands.Group):
         channel: discord.TextChannel,
         log_type: app_commands.Choice[str],
     ) -> None:
-        await self._defer_ephemeral(interaction)
+        if not await self._defer_ephemeral(interaction):
+            return
         await self._ensure_guild(interaction)
 
         config = await self.repository.audits.get_log_channel_config(
@@ -252,7 +241,8 @@ class AiAnalysisAdminGroup(app_commands.Group):
         model: app_commands.Range[str, 1, 120],
         api_key: app_commands.Range[str, 1, 300],
     ) -> None:
-        await self._defer_ephemeral(interaction)
+        if not await self._defer_ephemeral(interaction):
+            return
         await self._ensure_guild(interaction)
 
         config = await self.repository.platforms.upsert_platform_config(
@@ -275,7 +265,8 @@ class AiAnalysisAdminGroup(app_commands.Group):
         description="Lista as plataformas de IA configuradas neste servidor",
     )
     async def platforms_list(self, interaction: discord.Interaction) -> None:
-        await self._defer_ephemeral(interaction)
+        if not await self._defer_ephemeral(interaction):
+            return
         await self._ensure_guild(interaction)
 
         platform_configs = await self.repository.platforms.list_platform_configs(interaction.guild_id)
@@ -313,7 +304,8 @@ class AiAnalysisAdminGroup(app_commands.Group):
         platform_id: app_commands.Range[int, 1, 999999999],
         is_enabled: bool,
     ) -> None:
-        await self._defer_ephemeral(interaction)
+        if not await self._defer_ephemeral(interaction):
+            return
         await self._ensure_guild(interaction)
 
         existing = await self.repository.platforms.get_platform_config_by_id(
@@ -368,7 +360,8 @@ class AiAnalysisAdminGroup(app_commands.Group):
         action_type: app_commands.Choice[str],
         severity: app_commands.Choice[str],
     ) -> None:
-        await self._defer_ephemeral(interaction)
+        if not await self._defer_ephemeral(interaction):
+            return
         await self._ensure_guild(interaction)
 
         rule = await self.repository.rules.upsert_rule(
@@ -391,7 +384,8 @@ class AiAnalysisAdminGroup(app_commands.Group):
         description="Lista as regras de analise por IA configuradas neste servidor",
     )
     async def rules_list(self, interaction: discord.Interaction) -> None:
-        await self._defer_ephemeral(interaction)
+        if not await self._defer_ephemeral(interaction):
+            return
         await self._ensure_guild(interaction)
 
         rules = await self.repository.rules.list_rules(interaction.guild_id)
@@ -428,7 +422,8 @@ class AiAnalysisAdminGroup(app_commands.Group):
         interaction: discord.Interaction,
         rule_id: app_commands.Range[int, 1, 999999999],
     ) -> None:
-        await self._defer_ephemeral(interaction)
+        if not await self._defer_ephemeral(interaction):
+            return
         await self._ensure_guild(interaction)
 
         rule = await self.repository.rules.get_rule(rule_id)
@@ -459,7 +454,8 @@ class AiAnalysisAdminGroup(app_commands.Group):
         description="Exibir a configuracao atual de analise por IA para este servidor",
     )
     async def settings(self, interaction: discord.Interaction) -> None:
-        await self._defer_ephemeral(interaction)
+        if not await self._defer_ephemeral(interaction):
+            return
         await self._ensure_guild(interaction)
 
         guild_id = interaction.guild_id

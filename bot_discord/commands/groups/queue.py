@@ -3,6 +3,7 @@ import json
 import discord
 from discord import app_commands
 
+from bot_discord.commands.support.admin_group import BaseAdminGroup
 from bot_discord.views.pagination import PaginatedEmbedView, paginate_lines
 from domain.models import AIAnalysisBatch
 from infrastructure.queue.registry import build_queue_choices, get_queue_definition
@@ -19,26 +20,16 @@ def _queue_choices() -> list[app_commands.Choice[str]]:
 
 @app_commands.guild_only()
 @app_commands.default_permissions(administrator=True)
-class QueueAdminGroup(app_commands.Group):
+class QueueAdminGroup(BaseAdminGroup):
     """Administrative commands for queue operations."""
 
     def __init__(self, repository: AiAnalysisRepository) -> None:
-        super().__init__(name="queue", description="Inspect and manage processing queues")
+        super().__init__(
+            name="queue",
+            description="Inspect and manage processing queues",
+            log_scope="queue",
+        )
         self.repository = repository
-
-    async def interaction_check(self, interaction: discord.Interaction) -> bool:
-        permissions = getattr(interaction.user, "guild_permissions", None)
-        if interaction.guild_id is None or permissions is None or not permissions.administrator:
-            await interaction.response.send_message(
-                "Administrator permission required.",
-                ephemeral=True,
-            )
-            return False
-        return True
-
-    async def _defer_ephemeral(self, interaction: discord.Interaction) -> None:
-        if not interaction.response.is_done():
-            await interaction.response.defer(ephemeral=True)
 
     @staticmethod
     def _queue_handler(queue_name: str) -> str:
@@ -127,7 +118,8 @@ class QueueAdminGroup(app_commands.Group):
         interaction: discord.Interaction,
         queue_name: app_commands.Choice[str],
     ) -> None:
-        await self._defer_ephemeral(interaction)
+        if not await self._defer_ephemeral(interaction):
+            return
 
         try:
             resolved_queue_name = self._ensure_queue(interaction, queue_name.value)
@@ -191,7 +183,8 @@ class QueueAdminGroup(app_commands.Group):
         batch_id: app_commands.Range[int, 1, 999999999],
         show_payload: bool = False,
     ) -> None:
-        await self._defer_ephemeral(interaction)
+        if not await self._defer_ephemeral(interaction):
+            return
 
         try:
             resolved_queue_name = self._ensure_queue(interaction, queue_name.value)
@@ -276,7 +269,8 @@ class QueueAdminGroup(app_commands.Group):
         queue_name: app_commands.Choice[str],
         batch_id: app_commands.Range[int, 1, 999999999],
     ) -> None:
-        await self._defer_ephemeral(interaction)
+        if not await self._defer_ephemeral(interaction):
+            return
 
         try:
             resolved_queue_name = self._ensure_queue(interaction, queue_name.value)
@@ -364,7 +358,8 @@ class QueueAdminGroup(app_commands.Group):
         queue_name: app_commands.Choice[str],
         batch_id: app_commands.Range[int, 1, 999999999],
     ) -> None:
-        await self._defer_ephemeral(interaction)
+        if not await self._defer_ephemeral(interaction):
+            return
 
         try:
             resolved_queue_name = self._ensure_queue(interaction, queue_name.value)
