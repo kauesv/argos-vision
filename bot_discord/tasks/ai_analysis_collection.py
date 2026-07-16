@@ -1,3 +1,4 @@
+import logging
 from datetime import UTC, datetime
 
 import discord
@@ -57,9 +58,11 @@ async def _disable_channel_config(
         config.guild_id,
         config.channel_id,
     )
-    print(
-        f"AI analysis disabled for guild {config.guild_id} "
-        f"channel {config.channel_id}: {reason}."
+    logging.warning(
+        "AI analysis disabled for guild %s channel %s: %s.",
+        config.guild_id,
+        config.channel_id,
+        reason,
     )
 
 def _serialize_attachment(attachment: discord.Attachment) -> dict[str, object]:
@@ -174,9 +177,11 @@ async def ai_analysis_collection_loop() -> None:
             )
             continue
         except discord.HTTPException as exc:
-            print(
-                f"Failed to collect messages for guild {config.guild_id} "
-                f"channel {config.channel_id}: {exc}."
+            logging.exception(
+                "Failed to collect messages for guild %s channel %s: %s.",
+                config.guild_id,
+                config.channel_id,
+                exc,
             )
             continue
 
@@ -207,9 +212,12 @@ async def ai_analysis_collection_loop() -> None:
             )
         except Exception as exc:
             await bot.ai_analysis_repositories.batches.mark_batch_failed(batch.id, str(exc))
-            print(
-                f"[ai_analysis] falha ao enfileirar batch={batch.id} "
-                f"guild={config.guild_id} channel={config.channel_id}: {exc}"
+            logging.exception(
+                "[ai_analysis] falha ao enfileirar batch=%s guild=%s channel=%s: %s",
+                batch.id,
+                config.guild_id,
+                config.channel_id,
+                exc,
             )
             continue
 
