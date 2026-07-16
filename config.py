@@ -34,6 +34,10 @@ class Settings(BaseSettings):
     langsmith_tracing: bool = Field(default=False, alias="LANGSMITH_TRACING")
     langsmith_api_key: str | None = Field(default=None, alias="LANGSMITH_API_KEY")
     langsmith_project: str | None = Field(default=None, alias="LANGSMITH_PROJECT")
+    langchain_callbacks_background: bool = Field(
+        default=True,
+        alias="LANGCHAIN_CALLBACKS_BACKGROUND",
+    )
 
 
 @lru_cache(maxsize=1)

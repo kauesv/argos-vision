@@ -1,6 +1,8 @@
 import asyncio
 from typing import Any
 
+from langchain_core.tracers.langchain import wait_for_all_tracers
+
 from services.llms.ai_analysis import AIAnalysisService
 from config import get_settings
 from database.connection import Database
@@ -58,3 +60,8 @@ async def _process_ai_analysis_batch(batch_id: int, payload: dict[str, Any]) -> 
                 error_type=type(exc).__name__,
             )
             raise
+        finally:
+            if settings.langsmith_tracing:
+                # LangSmith/LangChain sends traces asynchronously by default.
+                # Wait here so the worker does not leave runs pending when the job ends.
+                await asyncio.to_thread(wait_for_all_tracers)
