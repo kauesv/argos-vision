@@ -72,12 +72,11 @@ async def sync_guild(
     reason: str,
 ) -> Guild:
     existing = await repository.guilds.get_guild(guild.id, include_deleted=True)
-    is_enabled = existing.is_enabled if existing is not None else True
     ai_analysis_enabled = existing.ai_analysis_enabled if existing is not None else False
     persisted = await repository.guilds.upsert_guild(
         await build_guild_model(
             guild,
-            is_enabled=is_enabled,
+            is_enabled=True,
             ai_analysis_enabled=ai_analysis_enabled,
         )
     )
@@ -102,5 +101,20 @@ async def sync_all_guilds(
     *,
     reason: str,
 ) -> None:
+    visible_guild_ids = {guild.id for guild in guilds}
+
     for guild in guilds:
         await sync_guild(repository, guild, reason=reason)
+
+    persisted_guilds = await repository.guilds.list_guilds()
+    for persisted_guild in persisted_guilds:
+        if persisted_guild.id in visible_guild_ids:
+            continue
+
+        await repository.guilds.soft_delete_guild(persisted_guild.id)
+        logging.info(
+            "Guild marked as removed after sync: %s (%s) [%s]",
+            persisted_guild.name,
+            persisted_guild.id,
+            reason,
+        )

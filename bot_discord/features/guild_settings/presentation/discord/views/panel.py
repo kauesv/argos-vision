@@ -8,7 +8,6 @@ from bot_discord.features.ai_analysis.presentation.discord.views.settings import
 from bot_discord.features.guild_settings.application.services import GuildSettingsService
 from bot_discord.integrations.discord.ui.interaction import (
     safe_defer,
-    safe_followup_send,
     safe_send_message,
 )
 
@@ -56,15 +55,6 @@ class GuildSettingsView(discord.ui.View):
         if self.message is not None:
             await self.message.edit(view=self)
 
-    async def _sync_buttons(self) -> None:
-        snapshot = await self.settings_service.get_snapshot(self.guild_id)
-        if snapshot.guild_enabled:
-            self.toggle_guild_button.label = "Desativar guild"
-            self.toggle_guild_button.style = discord.ButtonStyle.danger
-        else:
-            self.toggle_guild_button.label = "Ativar guild"
-            self.toggle_guild_button.style = discord.ButtonStyle.success
-
     async def _build_snapshot(self) -> GuildSettingsEmbedSnapshot:
         snapshot = await self.settings_service.get_snapshot(self.guild_id)
         services_lines = [
@@ -82,7 +72,6 @@ class GuildSettingsView(discord.ui.View):
         )
 
     async def _build_embed(self) -> discord.Embed:
-        await self._sync_buttons()
         snapshot = await self._build_snapshot()
         colour = discord.Colour.green() if snapshot.guild_status_label == "Ativa" else discord.Colour.red()
         embed = discord.Embed(
@@ -111,26 +100,6 @@ class GuildSettingsView(discord.ui.View):
         button: discord.ui.Button,
     ) -> None:
         await interaction.response.edit_message(embed=await self._build_embed(), view=self)
-
-    @discord.ui.button(label="Alternar guild", style=discord.ButtonStyle.secondary)
-    async def toggle_guild_button(
-        self,
-        interaction: discord.Interaction,
-        button: discord.ui.Button,
-    ) -> None:
-        snapshot = await self.settings_service.get_snapshot(self.guild_id)
-        updated = await self.settings_service.set_guild_enabled(
-            self.guild_id,
-            is_enabled=not snapshot.guild_enabled,
-        )
-        action = "ativada" if updated.guild_enabled else "desativada"
-        await interaction.response.edit_message(embed=await self._build_embed(), view=self)
-        await safe_followup_send(
-            self._interaction_scope,
-            interaction,
-            f"Guild {action} no sistema. Quando a guild e desativada, o AI Analysis tambem e desligado.",
-            ephemeral=True,
-        )
 
     @discord.ui.button(label="Abrir AI Analysis", style=discord.ButtonStyle.secondary)
     async def open_ai_analysis_button(

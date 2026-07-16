@@ -48,12 +48,13 @@ class GuildSettingsService:
                 display_name="AI Analysis",
                 enabled_label="Ativo" if ai_analysis_status.ai_analysis_enabled else "Desativado",
                 readiness_label="Pronto" if ai_analysis_status.is_ready else "Pendente",
-                summary=(
-                    f"Setup {ai_analysis_status.progress_label} | "
-                    f"canais={ai_analysis_status.watched_channels_count} | "
-                    f"plataformas_ativas={ai_analysis_status.enabled_platforms_count} | "
-                    f"regras={ai_analysis_status.rules_count}"
-                ),
+                summary=(f"Setup {ai_analysis_status.progress_label}")
+                # summary=(
+                #     f"Setup {ai_analysis_status.progress_label} | "
+                #     f"canais={ai_analysis_status.watched_channels_count} | "
+                #     f"plataformas_ativas={ai_analysis_status.enabled_platforms_count} | "
+                #     f"regras={ai_analysis_status.rules_count}"
+                # ),
             ),
         ]
 
@@ -62,14 +63,3 @@ class GuildSettingsService:
             guild_enabled=guild.is_enabled if guild is not None else False,
             services=services,
         )
-
-    async def set_guild_enabled(
-        self,
-        guild_id: int,
-        *,
-        is_enabled: bool,
-    ) -> GuildSettingsSnapshot:
-        updated = await self.repository.guilds.set_guild_enabled(guild_id, is_enabled=is_enabled)
-        if updated is None:
-            raise LookupError(f"Guild {guild_id} nao encontrada para atualizar estado global.")
-        return await self.get_snapshot(guild_id)

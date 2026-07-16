@@ -26,12 +26,8 @@ class Settings(BaseSettings):
     rq_retry_max: int = Field(default=2, alias="RQ_RETRY_MAX")
     rq_job_ttl: int | None = Field(default=1800, alias="RQ_JOB_TTL")
 
-    openai_api_key: str | None = Field(default=None, alias="OPENAI_API_KEY")
-    google_api_key: str | None = Field(default=None, alias="GOOGLE_API_KEY")
-    anthropic_api_key: str | None = Field(default=None, alias="ANTHROPIC_API_KEY")
-    ollama_base_url: str | None = Field(default=None, alias="OLLAMA_BASE_URL")
-
-    langsmith_tracing: bool = Field(default=False, alias="LANGSMITH_TRACING")
+    langsmith_tracing: bool = Field(default=True, alias="LANGSMITH_TRACING")
+    langsmith_endpoint: str | None = Field(default=None, alias="LANGSMITH_ENDPOINT")
     langsmith_api_key: str | None = Field(default=None, alias="LANGSMITH_API_KEY")
     langsmith_project: str | None = Field(default=None, alias="LANGSMITH_PROJECT")
     langchain_callbacks_background: bool = Field(
