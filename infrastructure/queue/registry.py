@@ -1,7 +1,5 @@
 from dataclasses import dataclass
 
-from discord import app_commands
-
 
 @dataclass(frozen=True)
 class QueueDefinition:
@@ -28,13 +26,6 @@ QUEUE_DEFINITIONS_BY_HANDLER = {
 
 def list_queue_definitions() -> tuple[QueueDefinition, ...]:
     return QUEUE_DEFINITIONS
-
-
-def build_queue_choices() -> list[app_commands.Choice[str]]:
-    return [
-        app_commands.Choice(name=definition.display_name, value=definition.queue_name)
-        for definition in QUEUE_DEFINITIONS
-    ]
 
 
 def get_queue_definition(queue_name: str) -> QueueDefinition:

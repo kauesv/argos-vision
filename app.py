@@ -1,12 +1,14 @@
 import asyncio
 from pathlib import Path
 
-from bot_discord.bot import ArgosVisionBot
+from bot_discord.app.bot import ArgosVisionBot
+from bot_discord.app.dependencies import BotDependencies
 from config import get_settings
 from database.connection import Database
 from infrastructure.queue.rq import build_queues
 from infrastructure.queue.service import QueuePolicy, QueueService
 from repositories.ai_analysis.ai_analysis_repository import AiAnalysisRepository
+from services.langsmith_usage import LangSmithUsageService
 
 
 async def main() -> None:
@@ -34,8 +36,11 @@ async def main() -> None:
 
         # Bot
         bot = ArgosVisionBot(
-            ai_analysis_repository,
-            queue_service,
+            BotDependencies(
+                repository=ai_analysis_repository,
+                queue_service=queue_service,
+                usage_service=LangSmithUsageService(settings),
+            )
         )
         async with bot:
             await bot.start(settings.discord_token)

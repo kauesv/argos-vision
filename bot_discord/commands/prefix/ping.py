@@ -2,8 +2,12 @@ from discord.ext import commands
 
 @commands.command(
     name="ping",
-    description="Mostra a latência do bot"
+    description="Mostra a latencia do bot",
 )
-async def ping(ctx: commands.Context):
+async def ping(ctx: commands.Context) -> None:
     latency = round(ctx.bot.latency * 1000)
-    await ctx.send(f"🏓 Pong! Latência: {latency}ms")
+    await ctx.send(f"Pong! Latencia: {latency}ms")
+
+
+async def setup(bot: commands.Bot) -> None:
+    bot.add_command(ping)

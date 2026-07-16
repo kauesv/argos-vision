@@ -79,7 +79,7 @@ class LangSmithUsageService:
             return LangSmithUsageLimitError(
                 "O LangSmith atingiu um limite de uso ou ingestao. "
                 "Novos traces podem nao estar sendo registrados, entao este relatorio "
-                "pode estar incompleto ou desatualizado."
+                "pode estar incompleto ou desatualizado, tente novamente mais tarde."
             )
         return LangSmithUsageError(f"Falha ao consultar o LangSmith: {exc}")
 

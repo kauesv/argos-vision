@@ -141,7 +141,7 @@ dmypy.json
 # MCP specific
 #logs/
 *.log
-anotacoes.txt
+anotacoes*
 # IDE
 .vscode/
 .idea/
