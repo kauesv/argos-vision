@@ -75,10 +75,7 @@ O runtime é dividido em três partes:
 
 ### Grupo `/queue`
 
-- `/queue list_reprocessable`
-- `/queue show`
-- `/queue reprocess`
-- `/queue purge`
+- `/queue panel`
 
 ## Requisitos
 

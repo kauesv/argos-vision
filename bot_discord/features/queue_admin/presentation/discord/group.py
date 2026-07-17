@@ -50,6 +50,14 @@ class QueueAdminGroup(BaseAdminGroup):
     async def panel(self, interaction: discord.Interaction) -> None:
         if not await self._defer_ephemeral(interaction):
             return
+        if interaction.guild is None:
+            await interaction.followup.send(
+                "Este comando precisa ser executado dentro de um servidor.",
+                ephemeral=True,
+            )
+            return
+
+        await self.service.ensure_discord_guild(interaction.guild)
         view = QueueManagementView(
             author_id=interaction.user.id,
             service=self.service,

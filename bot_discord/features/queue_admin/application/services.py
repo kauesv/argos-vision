@@ -1,7 +1,8 @@
 import json
 from dataclasses import dataclass
+from typing import Any
 
-from domain.models import AIAnalysisBatch
+from domain.models import AIAnalysisBatch, Guild
 from infrastructure.queue.registry import get_queue_definition
 from infrastructure.queue.service import EnqueuedJob, JobDeletionResult, JobSnapshot, QueueService
 from repositories.ai_analysis.ai_analysis_repository import AiAnalysisRepository
@@ -42,6 +43,11 @@ class QueueAdminService:
 
     def list_queue_names(self) -> tuple[str, ...]:
         return self.queue_service.list_queue_names()
+
+    async def ensure_discord_guild(self, guild: Any) -> Guild:
+        from bot_discord.integrations.discord.sync.guild_sync import ensure_guild_exists
+
+        return await ensure_guild_exists(self.repository, guild)
 
     def ensure_queue(self, queue_name: str) -> str:
         get_queue_definition(queue_name)
