@@ -338,9 +338,11 @@ class AIAnalysisConfigurationService:
         violation_description: str,
         action_type: str,
         severity: str,
+        rule_id: int | None = None,
     ) -> AIAnalysisRuleConfig:
         return await self.repository.rules.upsert_rule(
             AIAnalysisRuleConfig(
+                id=rule_id,
                 guild_id=guild_id,
                 rule_type=rule_type,
                 violation_description=violation_description,

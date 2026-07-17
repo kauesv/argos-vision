@@ -5,6 +5,7 @@ from bot_discord.features.ai_analysis.application.services import (
     AIAnalysisConfigurationService,
 )
 from bot_discord.integrations.discord.ui.interaction import (
+    safe_defer,
     safe_followup_send,
     safe_refresh_view,
     safe_send_message,
@@ -22,6 +23,9 @@ from domain.models import (
     AIAnalysisPlatformConfig,
     AIAnalysisRuleConfig,
 )
+
+
+AI_ANALYSIS_SETTINGS_SCOPE = "ai_analysis.settings"
 
 
 class ManagedView(discord.ui.View):
@@ -67,13 +71,15 @@ class ManagedView(discord.ui.View):
         *,
         embed: discord.Embed,
     ) -> None:
-        await safe_send_message(
+        sent = await safe_send_message(
             self._interaction_scope,
             interaction,
             embed=embed,
             view=self,
             ephemeral=True,
         )
+        if not sent:
+            return
         self.message = await interaction.original_response()
 
     async def _refresh_message(self) -> None:
@@ -102,6 +108,7 @@ class ChannelWatchModal(discord.ui.Modal, title="Configurar canal monitorado"):
         settings_view: "AIAnalysisSettingsView",
         author_id: int,
         existing_minutes: int | None = None,
+        panel_view: ManagedView | None = None,
     ) -> None:
         super().__init__()
         self.channel_id = channel_id
@@ -109,6 +116,7 @@ class ChannelWatchModal(discord.ui.Modal, title="Configurar canal monitorado"):
         self.service = service
         self.settings_view = settings_view
         self.author_id = author_id
+        self.panel_view = panel_view
         if existing_minutes is not None:
             self.minutes.default = str(existing_minutes)
 
@@ -136,6 +144,9 @@ class ChannelWatchModal(discord.ui.Modal, title="Configurar canal monitorado"):
             )
             return
 
+        if not await safe_defer(AI_ANALYSIS_SETTINGS_SCOPE, interaction, ephemeral=True, thinking=True):
+            return
+
         config = await self.service.set_channel_interval(
             guild_id=self.guild_id,
             channel_id=self.channel_id,
@@ -143,13 +154,101 @@ class ChannelWatchModal(discord.ui.Modal, title="Configurar canal monitorado"):
         )
 
         await self.settings_view.refresh_message()
-        await interaction.response.send_message(
+        if self.panel_view is not None:
+            await self.panel_view._refresh_message()
+        await safe_followup_send(
+            AI_ANALYSIS_SETTINGS_SCOPE,
+            interaction,
             f"Canal <#{config.channel_id}> configurado para coleta a cada {config.collection_minutes} minuto(s).",
             ephemeral=True,
         )
 
 
-class PlatformConfigModal(discord.ui.Modal, title="Cadastrar plataforma de IA"):
+class PlatformCreateModal(discord.ui.Modal, title="Cadastrar plataforma de IA"):
+    provider = discord.ui.Label(
+        text="Provider",
+        component=discord.ui.Select(
+            placeholder="Selecione um provider",
+            options=[
+                discord.SelectOption(label=choice.name, value=choice.value)
+                for choice in AI_PROVIDER_CHOICES
+            ],
+            min_values=1,
+            max_values=1,
+        ),
+    )
+    model = discord.ui.TextInput(
+        label="Modelo",
+        min_length=1,
+        max_length=120,
+        placeholder="Ex.: gpt-4.1-mini",
+    )
+    api_key = discord.ui.TextInput(
+        label="API key",
+        min_length=1,
+        max_length=300,
+        style=discord.TextStyle.paragraph,
+        placeholder="Cole a chave da plataforma",
+    )
+
+    def __init__(
+        self,
+        *,
+        guild_id: int,
+        service: AIAnalysisConfigurationService,
+        settings_view: "AIAnalysisSettingsView",
+        author_id: int,
+        panel_view: ManagedView | None = None,
+    ) -> None:
+        super().__init__()
+        self.guild_id = guild_id
+        self.service = service
+        self.settings_view = settings_view
+        self.author_id = author_id
+        self.panel_view = panel_view
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        if interaction.user.id != self.author_id:
+            await interaction.response.send_message(
+                "Apenas quem executou o comando pode usar este modal.",
+                ephemeral=True,
+            )
+            return
+
+        provider = self.provider.component.values[0]
+        if not await safe_defer(AI_ANALYSIS_SETTINGS_SCOPE, interaction, ephemeral=True, thinking=True):
+            return
+
+        existing = await self.service.get_platform_config(self.guild_id, provider)
+        if existing is not None:
+            await safe_followup_send(
+                AI_ANALYSIS_SETTINGS_SCOPE,
+                interaction,
+                "Este provider ja esta configurado. Use a opcao Atualizar para editar os dados.",
+                ephemeral=True,
+            )
+            return
+
+        config = await self.service.upsert_platform_config(
+            guild_id=self.guild_id,
+            organization=provider,
+            model=str(self.model),
+            api_key=str(self.api_key),
+            is_enabled=True,
+        )
+
+        await self.settings_view.refresh_message()
+        if self.panel_view is not None:
+            await self.panel_view._refresh_message()
+        await safe_followup_send(
+            AI_ANALYSIS_SETTINGS_SCOPE,
+            interaction,
+            f"Plataforma `{config.organization}` salva com o modelo `{config.model}` e marcada como ativa.",
+            ephemeral=True,
+        )
+
+
+class PlatformConfigModal(discord.ui.Modal, title="Atualizar plataforma de IA"):
     model = discord.ui.TextInput(
         label="Modelo",
         min_length=1,
@@ -173,6 +272,7 @@ class PlatformConfigModal(discord.ui.Modal, title="Cadastrar plataforma de IA"):
         settings_view: "AIAnalysisSettingsView",
         author_id: int,
         existing: AIAnalysisPlatformConfig | None = None,
+        panel_view: ManagedView | None = None,
     ) -> None:
         super().__init__()
         self.provider = provider
@@ -180,6 +280,7 @@ class PlatformConfigModal(discord.ui.Modal, title="Cadastrar plataforma de IA"):
         self.service = service
         self.settings_view = settings_view
         self.author_id = author_id
+        self.panel_view = panel_view
         if existing is not None:
             self.model.default = existing.model
             self.api_key.default = existing.api_key
@@ -192,6 +293,9 @@ class PlatformConfigModal(discord.ui.Modal, title="Cadastrar plataforma de IA"):
             )
             return
 
+        if not await safe_defer(AI_ANALYSIS_SETTINGS_SCOPE, interaction, ephemeral=True, thinking=True):
+            return
+
         config = await self.service.upsert_platform_config(
             guild_id=self.guild_id,
             organization=self.provider,
@@ -201,40 +305,98 @@ class PlatformConfigModal(discord.ui.Modal, title="Cadastrar plataforma de IA"):
         )
 
         await self.settings_view.refresh_message()
-        await interaction.response.send_message(
+        if self.panel_view is not None:
+            await self.panel_view._refresh_message()
+        await safe_followup_send(
+            AI_ANALYSIS_SETTINGS_SCOPE,
+            interaction,
             f"Plataforma `{config.organization}` salva com o modelo `{config.model}` e marcada como ativa.",
             ephemeral=True,
         )
 
 
-class RuleCreateModal(discord.ui.Modal, title="Cadastrar regra de analise"):
-    violation_description = discord.ui.TextInput(
-        label="Descricao da violacao",
-        min_length=1,
-        max_length=1000,
-        style=discord.TextStyle.paragraph,
-        placeholder="Explique o que a IA deve identificar.",
-    )
-
+class RuleConfigModal(discord.ui.Modal, title="Configurar regra de analise"):
     def __init__(
         self,
         *,
-        rule_type: str,
-        action_type: str,
-        severity: str,
         guild_id: int,
         service: AIAnalysisConfigurationService,
         settings_view: "AIAnalysisSettingsView",
         author_id: int,
+        rule_id: int | None = None,
+        selected_rule_type: str | None = None,
+        selected_action_type: str | None = None,
+        selected_severity: str | None = None,
+        existing_description: str | None = None,
+        panel_view: ManagedView | None = None,
     ) -> None:
         super().__init__()
-        self.rule_type = rule_type
-        self.action_type = action_type
-        self.severity = severity
+        self.rule_id = rule_id
         self.guild_id = guild_id
         self.service = service
         self.settings_view = settings_view
         self.author_id = author_id
+        self.panel_view = panel_view
+        self.rule_type = discord.ui.Label(
+            text="Tipo da regra",
+            component=discord.ui.Select(
+                placeholder="Selecione o tipo da regra",
+                options=[
+                    discord.SelectOption(
+                        label=choice.name,
+                        value=choice.value,
+                        default=choice.value == selected_rule_type,
+                    )
+                    for choice in RULE_TYPE_CHOICES
+                ],
+                min_values=1,
+                max_values=1,
+            ),
+        )
+        self.action_type = discord.ui.Label(
+            text="Acao",
+            component=discord.ui.Select(
+                placeholder="Selecione a acao",
+                options=[
+                    discord.SelectOption(
+                        label=choice.name,
+                        value=choice.value,
+                        default=choice.value == selected_action_type,
+                    )
+                    for choice in ACTION_CHOICES
+                ],
+                min_values=1,
+                max_values=1,
+            ),
+        )
+        self.severity = discord.ui.Label(
+            text="Severidade",
+            component=discord.ui.Select(
+                placeholder="Selecione a severidade",
+                options=[
+                    discord.SelectOption(
+                        label=choice.name,
+                        value=choice.value,
+                        default=choice.value == selected_severity,
+                    )
+                    for choice in SEVERITY_CHOICES
+                ],
+                min_values=1,
+                max_values=1,
+            ),
+        )
+        self.violation_description = discord.ui.TextInput(
+            label="Descricao da violacao",
+            min_length=1,
+            max_length=1000,
+            style=discord.TextStyle.paragraph,
+            placeholder="Explique o que a IA deve identificar.",
+            default=existing_description,
+        )
+        self.add_item(self.rule_type)
+        self.add_item(self.action_type)
+        self.add_item(self.severity)
+        self.add_item(self.violation_description)
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
         if interaction.user.id != self.author_id:
@@ -244,42 +406,61 @@ class RuleCreateModal(discord.ui.Modal, title="Cadastrar regra de analise"):
             )
             return
 
+        if not await safe_defer(AI_ANALYSIS_SETTINGS_SCOPE, interaction, ephemeral=True, thinking=True):
+            return
+
         rule = await self.service.upsert_rule(
             guild_id=self.guild_id,
-            rule_type=self.rule_type,
+            rule_type=self.rule_type.component.values[0],
             violation_description=str(self.violation_description),
-            action_type=self.action_type,
-            severity=self.severity,
+            action_type=self.action_type.component.values[0],
+            severity=self.severity.component.values[0],
+            rule_id=self.rule_id,
         )
 
         await self.settings_view.refresh_message()
-        await interaction.response.send_message(
+        if self.panel_view is not None:
+            await self.panel_view._refresh_message()
+        await safe_followup_send(
+            AI_ANALYSIS_SETTINGS_SCOPE,
+            interaction,
             f"Regra `{rule.rule_type}` salva com acao `{rule.action_type}` e severidade `{rule.severity}`.",
             ephemeral=True,
         )
 
 
-class WatchChannelSelect(discord.ui.ChannelSelect["ChannelManagementView"]):
+class WatchChannelSelect(discord.ui.ChannelSelect["ChannelCreateView"]):
     def __init__(self) -> None:
         super().__init__(
             channel_types=[discord.ChannelType.text],
-            placeholder="Selecione um canal para monitorar",
+            placeholder="Selecione um canal do Discord para cadastrar",
             min_values=1,
             max_values=1,
         )
 
     async def callback(self, interaction: discord.Interaction) -> None:
         channel = self.values[0]
-        self.view.selected_channel_id = channel.id
-        await safe_refresh_view(
-            self.view._interaction_scope,
-            interaction,
-            self.view,
-            embed=await self.view.build_embed(),
+        existing = await self.view.service.get_channel_config(self.view.guild_id, channel.id)
+        if existing is not None:
+            await interaction.response.send_message(
+                "Este canal ja esta monitorado. Use a opcao Atualizar para editar o intervalo.",
+                ephemeral=True,
+            )
+            return
+
+        await interaction.response.send_modal(
+            ChannelWatchModal(
+                channel_id=channel.id,
+                guild_id=self.view.guild_id,
+                service=self.view.service,
+                settings_view=self.view.settings_view,
+                author_id=self.view.author_id,
+                panel_view=self.view,
+            )
         )
 
 
-class ExistingWatchedChannelSelect(discord.ui.Select["ChannelManagementView"]):
+class ExistingWatchedChannelSelect(discord.ui.Select["ChannelActionView"]):
     def __init__(self, options: list[discord.SelectOption]) -> None:
         super().__init__(
             placeholder="Selecione um canal monitorado",
@@ -298,7 +479,7 @@ class ExistingWatchedChannelSelect(discord.ui.Select["ChannelManagementView"]):
         )
 
 
-class LogChannelSelect(discord.ui.ChannelSelect["LogManagementView"]):
+class LogChannelSelect(discord.ui.ChannelSelect["LogAddView"]):
     def __init__(self) -> None:
         super().__init__(
             channel_types=[discord.ChannelType.text],
@@ -318,11 +499,18 @@ class LogChannelSelect(discord.ui.ChannelSelect["LogManagementView"]):
         )
 
 
-class LogTypeSelect(discord.ui.Select["LogManagementView"]):
-    def __init__(self) -> None:
+class LogTypeSelect(discord.ui.Select["LogAddView"]):
+    def __init__(self, selected_log_type: str | None = None) -> None:
         super().__init__(
             placeholder="Selecione o tipo de log",
-            options=[discord.SelectOption(label=choice.name, value=choice.value) for choice in LOG_TYPE_CHOICES],
+            options=[
+                discord.SelectOption(
+                    label=choice.name,
+                    value=choice.value,
+                    default=choice.value == selected_log_type,
+                )
+                for choice in LOG_TYPE_CHOICES
+            ],
             min_values=1,
             max_values=1,
         )
@@ -337,7 +525,7 @@ class LogTypeSelect(discord.ui.Select["LogManagementView"]):
         )
 
 
-class ExistingLogConfigSelect(discord.ui.Select["LogManagementView"]):
+class ExistingLogConfigSelect(discord.ui.Select["LogRemoveView"]):
     def __init__(self, options: list[discord.SelectOption]) -> None:
         super().__init__(
             placeholder="Selecione uma configuracao de log existente",
@@ -358,26 +546,7 @@ class ExistingLogConfigSelect(discord.ui.Select["LogManagementView"]):
         )
 
 
-class ProviderSelect(discord.ui.Select["PlatformManagementView"]):
-    def __init__(self) -> None:
-        super().__init__(
-            placeholder="Selecione um provider",
-            options=[discord.SelectOption(label=choice.name, value=choice.value) for choice in AI_PROVIDER_CHOICES],
-            min_values=1,
-            max_values=1,
-        )
-
-    async def callback(self, interaction: discord.Interaction) -> None:
-        self.view.selected_provider = self.values[0]
-        await safe_refresh_view(
-            self.view._interaction_scope,
-            interaction,
-            self.view,
-            embed=await self.view.build_embed(),
-        )
-
-
-class ExistingPlatformSelect(discord.ui.Select["PlatformManagementView"]):
+class ExistingPlatformSelect(discord.ui.Select["PlatformActionView"]):
     def __init__(self, options: list[discord.SelectOption]) -> None:
         super().__init__(
             placeholder="Selecione uma plataforma existente",
@@ -396,64 +565,7 @@ class ExistingPlatformSelect(discord.ui.Select["PlatformManagementView"]):
         )
 
 
-class RuleTypeSelect(discord.ui.Select["RuleManagementView"]):
-    def __init__(self) -> None:
-        super().__init__(
-            placeholder="Selecione o tipo da regra",
-            options=[discord.SelectOption(label=choice.name, value=choice.value) for choice in RULE_TYPE_CHOICES],
-            min_values=1,
-            max_values=1,
-        )
-
-    async def callback(self, interaction: discord.Interaction) -> None:
-        self.view.selected_rule_type = self.values[0]
-        await safe_refresh_view(
-            self.view._interaction_scope,
-            interaction,
-            self.view,
-            embed=await self.view.build_embed(),
-        )
-
-
-class RuleActionSelect(discord.ui.Select["RuleManagementView"]):
-    def __init__(self) -> None:
-        super().__init__(
-            placeholder="Selecione a acao",
-            options=[discord.SelectOption(label=choice.name, value=choice.value) for choice in ACTION_CHOICES],
-            min_values=1,
-            max_values=1,
-        )
-
-    async def callback(self, interaction: discord.Interaction) -> None:
-        self.view.selected_action_type = self.values[0]
-        await safe_refresh_view(
-            self.view._interaction_scope,
-            interaction,
-            self.view,
-            embed=await self.view.build_embed(),
-        )
-
-
-class RuleSeveritySelect(discord.ui.Select["RuleManagementView"]):
-    def __init__(self) -> None:
-        super().__init__(
-            placeholder="Selecione a severidade",
-            options=[discord.SelectOption(label=choice.name, value=choice.value) for choice in SEVERITY_CHOICES],
-            min_values=1,
-            max_values=1,
-        )
-
-    async def callback(self, interaction: discord.Interaction) -> None:
-        self.view.selected_severity = self.values[0]
-        await safe_refresh_view(
-            self.view._interaction_scope,
-            interaction,
-            self.view,
-            embed=await self.view.build_embed(),
-        )
-
-
-class ExistingRuleSelect(discord.ui.Select["RuleManagementView"]):
+class ExistingRuleSelect(discord.ui.Select["RuleActionView"]):
     def __init__(self, options: list[discord.SelectOption]) -> None:
         super().__init__(
             placeholder="Selecione uma regra existente",
@@ -463,13 +575,25 @@ class ExistingRuleSelect(discord.ui.Select["RuleManagementView"]):
         )
 
     async def callback(self, interaction: discord.Interaction) -> None:
-        self.view.selected_rule_id = int(self.values[0])
-        await safe_refresh_view(
-            self.view._interaction_scope,
-            interaction,
-            self.view,
-            embed=await self.view.build_embed(),
+        await self.view.select_rule(interaction, int(self.values[0]))
+
+
+def _build_watched_channel_lines(configs: list[AIAnalysisChannelConfig]) -> list[str]:
+    return [
+        f"<#{config.channel_id}> | intervalo `{config.collection_minutes}m`"
+        for config in configs
+    ]
+
+
+def _build_existing_channel_options(configs: list[AIAnalysisChannelConfig]) -> list[discord.SelectOption]:
+    return [
+        discord.SelectOption(
+            label=f"#{config.channel_id} | {config.collection_minutes}m",
+            value=str(config.channel_id),
+            description=f"Canal {config.channel_id}",
         )
+        for config in configs[:25]
+    ]
 
 
 class ChannelManagementView(ManagedView):
@@ -489,10 +613,160 @@ class ChannelManagementView(ManagedView):
             guild_id=guild_id,
             settings_view=settings_view,
         )
-        self.selected_channel_id: int | None = None
-        self.selected_existing_channel_id: int | None = None
+
+    async def _replace_with(
+        self,
+        interaction: discord.Interaction,
+        view: ManagedView,
+    ) -> None:
+        view.message = self.message or interaction.message
+        await safe_refresh_view(
+            self._interaction_scope,
+            interaction,
+            view,
+            embed=await view.build_embed(),
+        )
+
+    async def build_embed(self) -> discord.Embed:
+        configs = await self.service.list_channel_configs(self.guild_id)
+        watched_lines = _build_watched_channel_lines(configs)
+        embed = discord.Embed(
+            title="Configurar canais monitorados",
+            description="Escolha a acao que deseja executar para os canais monitorados.",
+            colour=discord.Colour.blurple(),
+        )
+        embed.add_field(
+            name="Canais atuais",
+            value=_build_embed_field_value(watched_lines, empty_message="Nenhum canal monitorado."),
+            inline=False,
+        )
+        return embed
+
+    @discord.ui.button(label="Cadastrar", style=discord.ButtonStyle.success)
+    async def create_button(
+        self,
+        interaction: discord.Interaction,
+        button: discord.ui.Button,
+    ) -> None:
+        await self._replace_with(
+            interaction,
+            ChannelCreateView(
+                author_id=self.author_id,
+                service=self.service,
+                guild_id=self.guild_id,
+                settings_view=self.settings_view,
+            ),
+        )
+
+    @discord.ui.button(label="Atualizar", style=discord.ButtonStyle.primary)
+    async def update_button(
+        self,
+        interaction: discord.Interaction,
+        button: discord.ui.Button,
+    ) -> None:
+        await self._replace_with(
+            interaction,
+            ChannelUpdateView(
+                author_id=self.author_id,
+                service=self.service,
+                guild_id=self.guild_id,
+                settings_view=self.settings_view,
+            ),
+        )
+
+    @discord.ui.button(label="Remover", style=discord.ButtonStyle.danger)
+    async def remove_button(
+        self,
+        interaction: discord.Interaction,
+        button: discord.ui.Button,
+    ) -> None:
+        await self._replace_with(
+            interaction,
+            ChannelRemoveView(
+                author_id=self.author_id,
+                service=self.service,
+                guild_id=self.guild_id,
+                settings_view=self.settings_view,
+            ),
+        )
+
+
+class ChannelSubView(ManagedView):
+    _interaction_scope = "ai_analysis.settings.channels"
+
+    async def _go_back(self, interaction: discord.Interaction) -> None:
+        view = ChannelManagementView(
+            author_id=self.author_id,
+            service=self.service,
+            guild_id=self.guild_id,
+            settings_view=self.settings_view,
+        )
+        view.message = self.message or interaction.message
+        await safe_refresh_view(
+            self._interaction_scope,
+            interaction,
+            view,
+            embed=await view.build_embed(),
+        )
+
+    @discord.ui.button(label="Voltar", style=discord.ButtonStyle.secondary, row=2)
+    async def back_button(
+        self,
+        interaction: discord.Interaction,
+        button: discord.ui.Button,
+    ) -> None:
+        await self._go_back(interaction)
+
+
+class ChannelCreateView(ChannelSubView):
+    def __init__(
+        self,
+        *,
+        author_id: int,
+        service: AIAnalysisConfigurationService,
+        guild_id: int,
+        settings_view: "AIAnalysisSettingsView",
+    ) -> None:
+        super().__init__(
+            author_id=author_id,
+            service=service,
+            guild_id=guild_id,
+            settings_view=settings_view,
+        )
         self.add_item(WatchChannelSelect())
 
+    async def build_embed(self) -> discord.Embed:
+        configs = await self.service.list_channel_configs(self.guild_id)
+        watched_lines = _build_watched_channel_lines(configs)
+        embed = discord.Embed(
+            title="Cadastrar canal monitorado",
+            description="Selecione um canal do Discord para cadastrar. Canais ja monitorados devem ser editados em Atualizar.",
+            colour=discord.Colour.green(),
+        )
+        embed.add_field(
+            name="Canais atuais",
+            value=_build_embed_field_value(watched_lines, empty_message="Nenhum canal monitorado."),
+            inline=False,
+        )
+        return embed
+
+
+class ChannelActionView(ChannelSubView):
+    def __init__(
+        self,
+        *,
+        author_id: int,
+        service: AIAnalysisConfigurationService,
+        guild_id: int,
+        settings_view: "AIAnalysisSettingsView",
+    ) -> None:
+        super().__init__(
+            author_id=author_id,
+            service=service,
+            guild_id=guild_id,
+            settings_view=settings_view,
+        )
+        self.selected_existing_channel_id: int | None = None
         self.existing_channel_select: ExistingWatchedChannelSelect | None = None
         self._hydrate_existing_channel_select([])
 
@@ -504,76 +778,51 @@ class ChannelManagementView(ManagedView):
         if not configs:
             return
 
-        options = [
-            discord.SelectOption(
-                label=f"#{config.channel_id} | {config.collection_minutes}m",
-                value=str(config.channel_id),
-                description=f"Canal {config.channel_id}",
-            )
-            for config in configs[:25]
-        ]
-        self.existing_channel_select = ExistingWatchedChannelSelect(options)
+        self.existing_channel_select = ExistingWatchedChannelSelect(_build_existing_channel_options(configs))
         self.add_item(self.existing_channel_select)
 
-    async def build_embed(self) -> discord.Embed:
+    def _selected_channel_value(self) -> str:
+        if self.selected_existing_channel_id is None:
+            return "Nenhum canal monitorado selecionado."
+        return f"<#{self.selected_existing_channel_id}>"
+
+    async def _build_action_embed(
+        self,
+        *,
+        title: str,
+        description: str,
+        colour: discord.Colour,
+    ) -> discord.Embed:
         configs = await self.service.list_channel_configs(self.guild_id)
         self._hydrate_existing_channel_select(configs)
-        watched_lines = [
-            f"<#{config.channel_id}> | intervalo `{config.collection_minutes}m`"
-            for config in configs
-        ]
+        watched_lines = _build_watched_channel_lines(configs)
         embed = discord.Embed(
-            title="Configurar canais monitorados",
-            description="Selecione um canal para cadastrar ou escolha um canal existente para editar/remover.",
-            colour=discord.Colour.blurple(),
+            title=title,
+            description=description,
+            colour=colour,
         )
         embed.add_field(
-            name="Selecionado para cadastro",
-            value=f"<#{self.selected_channel_id}>" if self.selected_channel_id else "Nenhum canal selecionado.",
-            inline=False,
-        )
-        embed.add_field(
-            name="Selecionado existente",
-            value=(
-                f"<#{self.selected_existing_channel_id}>"
-                if self.selected_existing_channel_id
-                else "Nenhum canal monitorado selecionado."
-            ),
+            name="Canal selecionado",
+            value=self._selected_channel_value(),
             inline=False,
         )
         embed.add_field(
             name="Canais atuais",
-            value="\n".join(watched_lines) if watched_lines else "Nenhum canal monitorado.",
+            value=_build_embed_field_value(watched_lines, empty_message="Nenhum canal monitorado."),
             inline=False,
         )
         return embed
 
-    @discord.ui.button(label="Cadastrar ou atualizar", style=discord.ButtonStyle.success)
-    async def upsert_button(
-        self,
-        interaction: discord.Interaction,
-        button: discord.ui.Button,
-    ) -> None:
-        if self.selected_channel_id is None:
-            await interaction.response.send_message(
-                "Selecione um canal antes de cadastrar ou atualizar.",
-                ephemeral=True,
-            )
-            return
 
-        existing = await self.service.get_channel_config(self.guild_id, self.selected_channel_id)
-        await interaction.response.send_modal(
-            ChannelWatchModal(
-                channel_id=self.selected_channel_id,
-                guild_id=self.guild_id,
-                service=self.service,
-                settings_view=self.settings_view,
-                author_id=self.author_id,
-                existing_minutes=existing.collection_minutes if existing else None,
-            )
+class ChannelUpdateView(ChannelActionView):
+    async def build_embed(self) -> discord.Embed:
+        return await self._build_action_embed(
+            title="Atualizar canal monitorado",
+            description="Selecione um canal ja monitorado para editar o intervalo de coleta.",
+            colour=discord.Colour.blurple(),
         )
 
-    @discord.ui.button(label="Editar intervalo", style=discord.ButtonStyle.primary)
+    @discord.ui.button(label="Editar intervalo", style=discord.ButtonStyle.primary, row=1)
     async def edit_button(
         self,
         interaction: discord.Interaction,
@@ -605,11 +854,21 @@ class ChannelManagementView(ManagedView):
                 settings_view=self.settings_view,
                 author_id=self.author_id,
                 existing_minutes=existing.collection_minutes,
+                panel_view=self,
             )
         )
 
-    @discord.ui.button(label="Remover canal", style=discord.ButtonStyle.danger)
-    async def remove_button(
+
+class ChannelRemoveView(ChannelActionView):
+    async def build_embed(self) -> discord.Embed:
+        return await self._build_action_embed(
+            title="Remover canal monitorado",
+            description="Selecione um canal monitorado para remover da coleta.",
+            colour=discord.Colour.red(),
+        )
+
+    @discord.ui.button(label="Remover canal", style=discord.ButtonStyle.danger, row=1)
+    async def remove_channel_button(
         self,
         interaction: discord.Interaction,
         button: discord.ui.Button,
@@ -627,18 +886,230 @@ class ChannelManagementView(ManagedView):
         )
         self.selected_existing_channel_id = None
         await self.settings_view.refresh_message()
-        await safe_refresh_view(
+        if not await safe_refresh_view(
             self._interaction_scope,
             interaction,
             self,
             embed=await self.build_embed(),
+        ):
+            return
+        await safe_followup_send(
+            self._interaction_scope,
+            interaction,
+            "Canal removido do monitoramento.",
+            ephemeral=True,
         )
-        await interaction.followup.send("Canal removido do monitoramento.", ephemeral=True)
+
+
+def _truncate_component_text(value: str, limit: int = 100) -> str:
+    if len(value) <= limit:
+        return value
+    return value[: limit - 3] + "..."
+
+
+def _build_embed_field_value(
+    lines: list[str],
+    *,
+    empty_message: str,
+    limit: int = 1024,
+) -> str:
+    if not lines:
+        return empty_message
+
+    visible: list[str] = []
+    remaining = len(lines)
+    for line in lines:
+        suffix = f"\n... e mais {remaining - 1} item(ns)" if remaining > 1 else ""
+        candidate = "\n".join([*visible, line])
+        if len(candidate + suffix) > limit:
+            break
+        visible.append(line)
+        remaining -= 1
+
+    if visible:
+        value = "\n".join(visible)
+        if remaining > 0:
+            value += f"\n... e mais {remaining} item(ns)"
+        return value
+
+    first = lines[0]
+    suffix = f"\n... e mais {len(lines) - 1} item(ns)" if len(lines) > 1 else ""
+    return first[: limit - len(suffix) - 3] + "..." + suffix
+
+
+def _build_log_lines(configs: list[AIAnalysisLogChannelConfig]) -> list[str]:
+    return [f"<#{config.channel_id}> | tipo `{config.log_type}`" for config in configs]
+
+
+def _build_log_options(configs: list[AIAnalysisLogChannelConfig]) -> list[discord.SelectOption]:
+    return [
+        discord.SelectOption(
+            label=_truncate_component_text(f"#{config.channel_id} | {config.log_type}"),
+            value=f"{config.channel_id}:{config.log_type}",
+            description=f"Canal {config.channel_id}",
+        )
+        for config in configs[:25]
+    ]
+
+
+def _build_platform_lines(configs: list[AIAnalysisPlatformConfig]) -> list[str]:
+    return [
+        f"`{config.id}` {config.organization}/{config.model} {'[ativa]' if config.is_enabled else '[inativa]'}"
+        for config in configs
+    ]
+
+
+def _build_platform_options(configs: list[AIAnalysisPlatformConfig]) -> list[discord.SelectOption]:
+    return [
+        discord.SelectOption(
+            label=_truncate_component_text(f"{config.organization} | {config.model}"),
+            value=str(config.id),
+            description="Ativa" if config.is_enabled else "Inativa",
+        )
+        for config in configs[:25]
+        if config.id is not None
+    ]
+
+
+def _build_rule_lines(rules: list[AIAnalysisRuleConfig]) -> list[str]:
+    return [
+        f"`{rule.id}` {rule.rule_type}/{rule.action_type}/{rule.severity} - {rule.violation_description}"
+        for rule in rules
+    ]
+
+
+def _build_rule_options(rules: list[AIAnalysisRuleConfig]) -> list[discord.SelectOption]:
+    return [
+        discord.SelectOption(
+            label=_truncate_component_text(f"{rule.rule_type} | {rule.action_type} | {rule.severity}"),
+            value=str(rule.id),
+            description=f"Regra {rule.id}",
+        )
+        for rule in rules[:25]
+        if rule.id is not None
+    ]
+
+
+def _page_items(items: list, page: int, page_size: int = 25) -> list:
+    start = page * page_size
+    return items[start : start + page_size]
+
+
+def _build_rule_summary(
+    rules: list[AIAnalysisRuleConfig],
+    page: int,
+) -> tuple[str, str, int, int]:
+    pages_count = max(1, (len(rules) + 24) // 25)
+    page = min(page, pages_count - 1)
+    lines = _build_rule_lines(_page_items(rules, page))
+    name = "Regras atuais"
+    if pages_count > 1:
+        name = f"Regras atuais (pagina {page + 1}/{pages_count})"
+    return (
+        name,
+        _build_embed_field_value(lines, empty_message="Nenhuma regra configurada."),
+        page,
+        pages_count,
+    )
+
+
+class SectionSubView(ManagedView):
+    parent_view_cls: type[ManagedView]
+
+    async def _go_back(self, interaction: discord.Interaction) -> None:
+        view = self.parent_view_cls(
+            author_id=self.author_id,
+            service=self.service,
+            guild_id=self.guild_id,
+            settings_view=self.settings_view,
+        )
+        view.message = self.message or interaction.message
+        await safe_refresh_view(
+            self._interaction_scope,
+            interaction,
+            view,
+            embed=await view.build_embed(),
+        )
+
+    @discord.ui.button(label="Voltar", style=discord.ButtonStyle.secondary, row=4)
+    async def back_button(
+        self,
+        interaction: discord.Interaction,
+        button: discord.ui.Button,
+    ) -> None:
+        await self._go_back(interaction)
 
 
 class LogManagementView(ManagedView):
     _interaction_scope = "ai_analysis.settings.logs"
 
+    async def _replace_with(
+        self,
+        interaction: discord.Interaction,
+        view: ManagedView,
+    ) -> None:
+        view.message = self.message or interaction.message
+        await safe_refresh_view(
+            self._interaction_scope,
+            interaction,
+            view,
+            embed=await view.build_embed(),
+        )
+
+    async def build_embed(self) -> discord.Embed:
+        configs = await self.service.list_log_channel_configs(self.guild_id)
+        lines = _build_log_lines(configs)
+        embed = discord.Embed(
+            title="Configurar canais de log",
+            description="Escolha a acao que deseja executar para os canais de log.",
+            colour=discord.Colour.gold(),
+        )
+        embed.add_field(
+            name="Canais de log atuais",
+            value=_build_embed_field_value(lines, empty_message="Nenhum canal de log configurado."),
+            inline=False,
+        )
+        return embed
+
+    @discord.ui.button(label="Adicionar log", style=discord.ButtonStyle.success)
+    async def add_log_button(
+        self,
+        interaction: discord.Interaction,
+        button: discord.ui.Button,
+    ) -> None:
+        await self._replace_with(
+            interaction,
+            LogAddView(
+                author_id=self.author_id,
+                service=self.service,
+                guild_id=self.guild_id,
+                settings_view=self.settings_view,
+            ),
+        )
+
+    @discord.ui.button(label="Remover log", style=discord.ButtonStyle.danger)
+    async def remove_log_button(
+        self,
+        interaction: discord.Interaction,
+        button: discord.ui.Button,
+    ) -> None:
+        await self._replace_with(
+            interaction,
+            LogRemoveView(
+                author_id=self.author_id,
+                service=self.service,
+                guild_id=self.guild_id,
+                settings_view=self.settings_view,
+            ),
+        )
+
+
+class LogSubView(SectionSubView):
+    _interaction_scope = "ai_analysis.settings.logs"
+    parent_view_cls = LogManagementView
+
+
+class LogAddView(LogSubView):
     def __init__(
         self,
         *,
@@ -655,41 +1126,16 @@ class LogManagementView(ManagedView):
         )
         self.selected_channel_id: int | None = None
         self.selected_log_type: str | None = None
-        self.selected_existing_channel_id: int | None = None
-        self.selected_existing_log_type: str | None = None
         self.add_item(LogChannelSelect())
         self.add_item(LogTypeSelect())
 
-        self.existing_log_select: ExistingLogConfigSelect | None = None
-        self._hydrate_existing_log_select([])
-
-    def _hydrate_existing_log_select(self, configs: list[AIAnalysisLogChannelConfig]) -> None:
-        if self.existing_log_select is not None:
-            self.remove_item(self.existing_log_select)
-            self.existing_log_select = None
-
-        if not configs:
-            return
-
-        options = [
-            discord.SelectOption(
-                label=f"#{config.channel_id} | {config.log_type}",
-                value=f"{config.channel_id}:{config.log_type}",
-                description=f"Canal {config.channel_id}",
-            )
-            for config in configs[:25]
-        ]
-        self.existing_log_select = ExistingLogConfigSelect(options)
-        self.add_item(self.existing_log_select)
-
     async def build_embed(self) -> discord.Embed:
         configs = await self.service.list_log_channel_configs(self.guild_id)
-        self._hydrate_existing_log_select(configs)
-        lines = [f"<#{config.channel_id}> | tipo `{config.log_type}`" for config in configs]
+        lines = _build_log_lines(configs)
         embed = discord.Embed(
-            title="Configurar canais de log",
-            description="Escolha um canal e um tipo de log para cadastrar ou selecione uma configuracao existente para remover.",
-            colour=discord.Colour.gold(),
+            title="Adicionar canal de log",
+            description="Selecione um canal do Discord e o tipo de log que ele deve receber.",
+            colour=discord.Colour.green(),
         )
         embed.add_field(
             name="Canal selecionado",
@@ -703,12 +1149,12 @@ class LogManagementView(ManagedView):
         )
         embed.add_field(
             name="Canais de log atuais",
-            value="\n".join(lines) if lines else "Nenhum canal de log configurado.",
+            value=_build_embed_field_value(lines, empty_message="Nenhum canal de log configurado."),
             inline=False,
         )
         return embed
 
-    @discord.ui.button(label="Adicionar log", style=discord.ButtonStyle.success)
+    @discord.ui.button(label="Adicionar log", style=discord.ButtonStyle.success, row=2)
     async def add_button(
         self,
         interaction: discord.Interaction,
@@ -727,18 +1173,75 @@ class LogManagementView(ManagedView):
             log_type=self.selected_log_type,
         )
         await self.settings_view.refresh_message()
-        await safe_refresh_view(
+        if not await safe_refresh_view(
             self._interaction_scope,
             interaction,
             self,
             embed=await self.build_embed(),
-        )
-        await interaction.followup.send(
+        ):
+            return
+        await safe_followup_send(
+            self._interaction_scope,
+            interaction,
             f"Canal de log <#{config.channel_id}> configurado para `{config.log_type}`.",
             ephemeral=True,
         )
 
-    @discord.ui.button(label="Remover log", style=discord.ButtonStyle.danger)
+
+class LogRemoveView(LogSubView):
+    def __init__(
+        self,
+        *,
+        author_id: int,
+        service: AIAnalysisConfigurationService,
+        guild_id: int,
+        settings_view: "AIAnalysisSettingsView",
+    ) -> None:
+        super().__init__(
+            author_id=author_id,
+            service=service,
+            guild_id=guild_id,
+            settings_view=settings_view,
+        )
+        self.selected_existing_channel_id: int | None = None
+        self.selected_existing_log_type: str | None = None
+        self.existing_log_select: ExistingLogConfigSelect | None = None
+        self._hydrate_existing_log_select([])
+
+    def _hydrate_existing_log_select(self, configs: list[AIAnalysisLogChannelConfig]) -> None:
+        if self.existing_log_select is not None:
+            self.remove_item(self.existing_log_select)
+            self.existing_log_select = None
+
+        if not configs:
+            return
+
+        self.existing_log_select = ExistingLogConfigSelect(_build_log_options(configs))
+        self.add_item(self.existing_log_select)
+
+    async def build_embed(self) -> discord.Embed:
+        configs = await self.service.list_log_channel_configs(self.guild_id)
+        self._hydrate_existing_log_select(configs)
+        lines = _build_log_lines(configs)
+        selected = (
+            f"<#{self.selected_existing_channel_id}> | `{self.selected_existing_log_type}`"
+            if self.selected_existing_channel_id and self.selected_existing_log_type
+            else "Nenhuma configuracao de log selecionada."
+        )
+        embed = discord.Embed(
+            title="Remover canal de log",
+            description="Selecione uma configuracao ativa para remover.",
+            colour=discord.Colour.red(),
+        )
+        embed.add_field(name="Selecionado", value=selected, inline=False)
+        embed.add_field(
+            name="Canais de log atuais",
+            value=_build_embed_field_value(lines, empty_message="Nenhum canal de log configurado."),
+            inline=False,
+        )
+        return embed
+
+    @discord.ui.button(label="Remover log", style=discord.ButtonStyle.danger, row=1)
     async def remove_button(
         self,
         interaction: discord.Interaction,
@@ -759,18 +1262,91 @@ class LogManagementView(ManagedView):
         self.selected_existing_channel_id = None
         self.selected_existing_log_type = None
         await self.settings_view.refresh_message()
-        await safe_refresh_view(
+        if not await safe_refresh_view(
             self._interaction_scope,
             interaction,
             self,
             embed=await self.build_embed(),
+        ):
+            return
+        await safe_followup_send(
+            self._interaction_scope,
+            interaction,
+            "Configuracao de log removida.",
+            ephemeral=True,
         )
-        await interaction.followup.send("Configuracao de log removida.", ephemeral=True)
 
 
 class PlatformManagementView(ManagedView):
     _interaction_scope = "ai_analysis.settings.platforms"
 
+    async def _replace_with(
+        self,
+        interaction: discord.Interaction,
+        view: ManagedView,
+    ) -> None:
+        view.message = self.message or interaction.message
+        await safe_refresh_view(
+            self._interaction_scope,
+            interaction,
+            view,
+            embed=await view.build_embed(),
+        )
+
+    async def build_embed(self) -> discord.Embed:
+        configs = await self.service.list_platform_configs(self.guild_id)
+        lines = _build_platform_lines(configs)
+        embed = discord.Embed(
+            title="Configurar plataformas de IA",
+            description="Escolha se deseja cadastrar uma nova plataforma ou atualizar uma existente.",
+            colour=discord.Colour.teal(),
+        )
+        embed.add_field(
+            name="Plataformas atuais",
+            value=_build_embed_field_value(lines, empty_message="Nenhuma plataforma configurada."),
+            inline=False,
+        )
+        return embed
+
+    @discord.ui.button(label="Cadastrar", style=discord.ButtonStyle.success)
+    async def create_button(
+        self,
+        interaction: discord.Interaction,
+        button: discord.ui.Button,
+    ) -> None:
+        await self._replace_with(
+            interaction,
+            PlatformCreateView(
+                author_id=self.author_id,
+                service=self.service,
+                guild_id=self.guild_id,
+                settings_view=self.settings_view,
+            ),
+        )
+
+    @discord.ui.button(label="Atualizar", style=discord.ButtonStyle.primary)
+    async def update_button(
+        self,
+        interaction: discord.Interaction,
+        button: discord.ui.Button,
+    ) -> None:
+        await self._replace_with(
+            interaction,
+            PlatformUpdateView(
+                author_id=self.author_id,
+                service=self.service,
+                guild_id=self.guild_id,
+                settings_view=self.settings_view,
+            ),
+        )
+
+
+class PlatformSubView(SectionSubView):
+    _interaction_scope = "ai_analysis.settings.platforms"
+    parent_view_cls = PlatformManagementView
+
+
+class PlatformCreateView(PlatformSubView):
     def __init__(
         self,
         *,
@@ -785,10 +1361,55 @@ class PlatformManagementView(ManagedView):
             guild_id=guild_id,
             settings_view=settings_view,
         )
-        self.selected_provider: str | None = None
-        self.selected_platform_id: int | None = None
-        self.add_item(ProviderSelect())
 
+    async def build_embed(self) -> discord.Embed:
+        configs = await self.service.list_platform_configs(self.guild_id)
+        lines = _build_platform_lines(configs)
+        embed = discord.Embed(
+            title="Cadastrar plataforma de IA",
+            description="Abra o formulario para selecionar provider, modelo e chave da nova plataforma.",
+            colour=discord.Colour.green(),
+        )
+        embed.add_field(
+            name="Plataformas atuais",
+            value=_build_embed_field_value(lines, empty_message="Nenhuma plataforma configurada."),
+            inline=False,
+        )
+        return embed
+
+    @discord.ui.button(label="Cadastrar plataforma", style=discord.ButtonStyle.success, row=1)
+    async def create_platform_button(
+        self,
+        interaction: discord.Interaction,
+        button: discord.ui.Button,
+    ) -> None:
+        await interaction.response.send_modal(
+            PlatformCreateModal(
+                guild_id=self.guild_id,
+                service=self.service,
+                settings_view=self.settings_view,
+                author_id=self.author_id,
+                panel_view=self,
+            )
+        )
+
+
+class PlatformActionView(PlatformSubView):
+    def __init__(
+        self,
+        *,
+        author_id: int,
+        service: AIAnalysisConfigurationService,
+        guild_id: int,
+        settings_view: "AIAnalysisSettingsView",
+    ) -> None:
+        super().__init__(
+            author_id=author_id,
+            service=service,
+            guild_id=guild_id,
+            settings_view=settings_view,
+        )
+        self.selected_platform_id: int | None = None
         self.existing_platform_select: ExistingPlatformSelect | None = None
         self._hydrate_existing_platform_select([])
 
@@ -800,86 +1421,85 @@ class PlatformManagementView(ManagedView):
         if not configs:
             return
 
-        options = [
-            discord.SelectOption(
-                label=f"{config.organization} | {config.model}",
-                value=str(config.id),
-                description="Ativa" if config.is_enabled else "Inativa",
-            )
-            for config in configs[:25]
-        ]
-        self.existing_platform_select = ExistingPlatformSelect(options)
+        self.existing_platform_select = ExistingPlatformSelect(_build_platform_options(configs))
         self.add_item(self.existing_platform_select)
 
+    async def _selected_platform(self) -> AIAnalysisPlatformConfig | None:
+        if self.selected_platform_id is None:
+            return None
+        return await self.service.get_platform_config_by_id(self.guild_id, self.selected_platform_id)
+
+
+class PlatformUpdateView(PlatformActionView):
     async def build_embed(self) -> discord.Embed:
         configs = await self.service.list_platform_configs(self.guild_id)
         self._hydrate_existing_platform_select(configs)
-        lines = [
-            f"`{config.id}` {config.organization}/{config.model} {'[ativa]' if config.is_enabled else '[inativa]'}"
-            for config in configs
-        ]
+        lines = _build_platform_lines(configs)
+        selected = await self._selected_platform()
+        selected_value = (
+            f"`{selected.id}` {selected.organization}/{selected.model} "
+            f"{'[ativa]' if selected.is_enabled else '[inativa]'}"
+            if selected is not None
+            else "Nenhuma plataforma selecionada."
+        )
+        if selected is not None:
+            self.toggle_platform_button.label = "Desativar" if selected.is_enabled else "Ativar"
+            self.toggle_platform_button.style = (
+                discord.ButtonStyle.danger if selected.is_enabled else discord.ButtonStyle.success
+            )
+        else:
+            self.toggle_platform_button.label = "Ativar/Desativar"
+            self.toggle_platform_button.style = discord.ButtonStyle.secondary
+
         embed = discord.Embed(
-            title="Configurar plataformas de IA",
-            description="Escolha um provider para cadastrar/atualizar ou selecione uma plataforma existente para alternar o status.",
+            title="Atualizar plataforma de IA",
+            description="Selecione uma plataforma existente para editar dados ou alterar o status.",
             colour=discord.Colour.teal(),
         )
-        embed.add_field(
-            name="Provider selecionado",
-            value=f"`{self.selected_provider}`" if self.selected_provider else "Nenhum provider selecionado.",
-            inline=False,
-        )
+        embed.add_field(name="Selecionada", value=selected_value, inline=False)
         embed.add_field(
             name="Plataformas atuais",
-            value="\n".join(lines) if lines else "Nenhuma plataforma configurada.",
+            value=_build_embed_field_value(lines, empty_message="Nenhuma plataforma configurada."),
             inline=False,
         )
         return embed
 
-    @discord.ui.button(label="Cadastrar ou atualizar", style=discord.ButtonStyle.success)
-    async def upsert_button(
+    @discord.ui.button(label="Editar dados", style=discord.ButtonStyle.primary, row=1)
+    async def edit_platform_button(
         self,
         interaction: discord.Interaction,
         button: discord.ui.Button,
     ) -> None:
-        if self.selected_provider is None:
+        existing = await self._selected_platform()
+        if existing is None:
             await interaction.response.send_message(
-                "Selecione um provider antes de cadastrar ou atualizar.",
+                "Selecione uma plataforma existente antes de editar.",
                 ephemeral=True,
             )
             return
 
-        existing = await self.service.get_platform_config(self.guild_id, self.selected_provider)
         await interaction.response.send_modal(
             PlatformConfigModal(
-                provider=self.selected_provider,
+                provider=existing.organization,
                 guild_id=self.guild_id,
                 service=self.service,
                 settings_view=self.settings_view,
                 author_id=self.author_id,
                 existing=existing,
+                panel_view=self,
             )
         )
 
-    @discord.ui.button(label="Alternar status", style=discord.ButtonStyle.primary)
-    async def toggle_button(
+    @discord.ui.button(label="Ativar/Desativar", style=discord.ButtonStyle.secondary, row=1)
+    async def toggle_platform_button(
         self,
         interaction: discord.Interaction,
         button: discord.ui.Button,
     ) -> None:
-        if self.selected_platform_id is None:
-            await interaction.response.send_message(
-                "Selecione uma plataforma existente antes de alternar o status.",
-                ephemeral=True,
-            )
-            return
-
-        existing = await self.service.get_platform_config_by_id(
-            self.guild_id,
-            self.selected_platform_id,
-        )
+        existing = await self._selected_platform()
         if existing is None:
             await interaction.response.send_message(
-                "A plataforma selecionada nao existe mais.",
+                "Selecione uma plataforma existente antes de alterar o status.",
                 ephemeral=True,
             )
             return
@@ -900,13 +1520,16 @@ class PlatformManagementView(ManagedView):
             return
 
         await self.settings_view.refresh_message()
-        await safe_refresh_view(
+        if not await safe_refresh_view(
             self._interaction_scope,
             interaction,
             self,
             embed=await self.build_embed(),
-        )
-        await interaction.followup.send(
+        ):
+            return
+        await safe_followup_send(
+            self._interaction_scope,
+            interaction,
             f"Plataforma `{updated.organization}` agora esta {'ativa' if updated.is_enabled else 'inativa'}.",
             ephemeral=True,
         )
@@ -929,14 +1552,225 @@ class RuleManagementView(ManagedView):
             guild_id=guild_id,
             settings_view=settings_view,
         )
-        self.selected_rule_type: str | None = None
-        self.selected_action_type: str | None = None
-        self.selected_severity: str | None = None
-        self.selected_rule_id: int | None = None
-        self.add_item(RuleTypeSelect())
-        self.add_item(RuleActionSelect())
-        self.add_item(RuleSeveritySelect())
+        self.rule_page = 0
+        self.rule_pages_count = 1
 
+    async def _replace_with(
+        self,
+        interaction: discord.Interaction,
+        view: ManagedView,
+    ) -> None:
+        view.message = self.message or interaction.message
+        await safe_refresh_view(
+            self._interaction_scope,
+            interaction,
+            view,
+            embed=await view.build_embed(),
+        )
+
+    async def build_embed(self) -> discord.Embed:
+        rules = await self.service.list_rules(self.guild_id)
+        field_name, field_value, self.rule_page, self.rule_pages_count = _build_rule_summary(
+            rules,
+            self.rule_page,
+        )
+        self.previous_rule_page_button.disabled = self.rule_page <= 0
+        self.next_rule_page_button.disabled = self.rule_page >= self.rule_pages_count - 1
+        embed = discord.Embed(
+            title="Configurar regras de analise",
+            description="Escolha a acao que deseja executar para as regras de analise.",
+            colour=discord.Colour.red(),
+        )
+        embed.add_field(
+            name=field_name,
+            value=field_value,
+            inline=False,
+        )
+        return embed
+
+    @discord.ui.button(label="Criar regra", style=discord.ButtonStyle.success)
+    async def create_rule_button(
+        self,
+        interaction: discord.Interaction,
+        button: discord.ui.Button,
+    ) -> None:
+        await self._replace_with(
+            interaction,
+            RuleCreateView(
+                author_id=self.author_id,
+                service=self.service,
+                guild_id=self.guild_id,
+                settings_view=self.settings_view,
+            ),
+        )
+
+    @discord.ui.button(label="Atualizar regra", style=discord.ButtonStyle.primary)
+    async def update_rule_button(
+        self,
+        interaction: discord.Interaction,
+        button: discord.ui.Button,
+    ) -> None:
+        await self._replace_with(
+            interaction,
+            RuleUpdateView(
+                author_id=self.author_id,
+                service=self.service,
+                guild_id=self.guild_id,
+                settings_view=self.settings_view,
+            ),
+        )
+
+    @discord.ui.button(label="Remover regra", style=discord.ButtonStyle.danger)
+    async def remove_rule_button(
+        self,
+        interaction: discord.Interaction,
+        button: discord.ui.Button,
+    ) -> None:
+        await self._replace_with(
+            interaction,
+            RuleRemoveView(
+                author_id=self.author_id,
+                service=self.service,
+                guild_id=self.guild_id,
+                settings_view=self.settings_view,
+            ),
+        )
+
+    @discord.ui.button(label="Anterior", style=discord.ButtonStyle.secondary, row=1)
+    async def previous_rule_page_button(
+        self,
+        interaction: discord.Interaction,
+        button: discord.ui.Button,
+    ) -> None:
+        self.rule_page = max(0, self.rule_page - 1)
+        await safe_refresh_view(
+            self._interaction_scope,
+            interaction,
+            self,
+            embed=await self.build_embed(),
+        )
+
+    @discord.ui.button(label="Proxima", style=discord.ButtonStyle.secondary, row=1)
+    async def next_rule_page_button(
+        self,
+        interaction: discord.Interaction,
+        button: discord.ui.Button,
+    ) -> None:
+        self.rule_page += 1
+        await safe_refresh_view(
+            self._interaction_scope,
+            interaction,
+            self,
+            embed=await self.build_embed(),
+        )
+
+
+class RuleSubView(SectionSubView):
+    _interaction_scope = "ai_analysis.settings.rules"
+    parent_view_cls = RuleManagementView
+
+
+class RuleCreateView(RuleSubView):
+    def __init__(
+        self,
+        *,
+        author_id: int,
+        service: AIAnalysisConfigurationService,
+        guild_id: int,
+        settings_view: "AIAnalysisSettingsView",
+    ) -> None:
+        super().__init__(
+            author_id=author_id,
+            service=service,
+            guild_id=guild_id,
+            settings_view=settings_view,
+        )
+        self.rule_page = 0
+        self.rule_pages_count = 1
+
+    async def build_embed(self) -> discord.Embed:
+        rules = await self.service.list_rules(self.guild_id)
+        field_name, field_value, self.rule_page, self.rule_pages_count = _build_rule_summary(
+            rules,
+            self.rule_page,
+        )
+        self.previous_rule_page_button.disabled = self.rule_page <= 0
+        self.next_rule_page_button.disabled = self.rule_page >= self.rule_pages_count - 1
+        embed = discord.Embed(
+            title="Criar regra de analise",
+            description="Abra o formulario para definir tipo, acao, severidade e descricao.",
+            colour=discord.Colour.green(),
+        )
+        embed.add_field(
+            name=field_name,
+            value=field_value,
+            inline=False,
+        )
+        return embed
+
+    @discord.ui.button(label="Abrir formulario", style=discord.ButtonStyle.success)
+    async def create_button(
+        self,
+        interaction: discord.Interaction,
+        button: discord.ui.Button,
+    ) -> None:
+        await interaction.response.send_modal(
+            RuleConfigModal(
+                guild_id=self.guild_id,
+                service=self.service,
+                settings_view=self.settings_view,
+                author_id=self.author_id,
+                panel_view=self,
+            )
+        )
+
+    @discord.ui.button(label="Anterior", style=discord.ButtonStyle.secondary, row=1)
+    async def previous_rule_page_button(
+        self,
+        interaction: discord.Interaction,
+        button: discord.ui.Button,
+    ) -> None:
+        self.rule_page = max(0, self.rule_page - 1)
+        await safe_refresh_view(
+            self._interaction_scope,
+            interaction,
+            self,
+            embed=await self.build_embed(),
+        )
+
+    @discord.ui.button(label="Proxima", style=discord.ButtonStyle.secondary, row=1)
+    async def next_rule_page_button(
+        self,
+        interaction: discord.Interaction,
+        button: discord.ui.Button,
+    ) -> None:
+        self.rule_page += 1
+        await safe_refresh_view(
+            self._interaction_scope,
+            interaction,
+            self,
+            embed=await self.build_embed(),
+        )
+
+
+class RuleActionView(RuleSubView):
+    def __init__(
+        self,
+        *,
+        author_id: int,
+        service: AIAnalysisConfigurationService,
+        guild_id: int,
+        settings_view: "AIAnalysisSettingsView",
+    ) -> None:
+        super().__init__(
+            author_id=author_id,
+            service=service,
+            guild_id=guild_id,
+            settings_view=settings_view,
+        )
+        self.selected_rule_id: int | None = None
+        self.rule_page = 0
+        self.rule_pages_count = 1
         self.existing_rule_select: ExistingRuleSelect | None = None
         self._hydrate_existing_rule_select([])
 
@@ -946,73 +1780,164 @@ class RuleManagementView(ManagedView):
             self.existing_rule_select = None
 
         if not rules:
+            self.rule_page = 0
+            self.rule_pages_count = 1
+            self.previous_rule_page_button.disabled = True
+            self.next_rule_page_button.disabled = True
             return
 
-        options = [
-            discord.SelectOption(
-                label=f"{rule.rule_type} | {rule.action_type} | {rule.severity}",
-                value=str(rule.id),
-                description=f"Regra {rule.id}",
-            )
-            for rule in rules[:25]
-        ]
-        self.existing_rule_select = ExistingRuleSelect(options)
+        self.rule_pages_count = max(1, (len(rules) + 24) // 25)
+        self.rule_page = min(self.rule_page, self.rule_pages_count - 1)
+        self.previous_rule_page_button.disabled = self.rule_page <= 0
+        self.next_rule_page_button.disabled = self.rule_page >= self.rule_pages_count - 1
+        self.existing_rule_select = ExistingRuleSelect(_build_rule_options(_page_items(rules, self.rule_page)))
         self.add_item(self.existing_rule_select)
 
-    async def build_embed(self) -> discord.Embed:
+    async def select_rule(self, interaction: discord.Interaction, rule_id: int) -> None:
+        self.selected_rule_id = rule_id
+        await safe_refresh_view(
+            self._interaction_scope,
+            interaction,
+            self,
+            embed=await self.build_embed(),
+        )
+
+    async def _selected_rule(self) -> AIAnalysisRuleConfig | None:
+        if self.selected_rule_id is None:
+            return None
+        rule = await self.service.get_rule(self.selected_rule_id)
+        if rule is None or rule.guild_id != self.guild_id:
+            return None
+        return rule
+
+    async def _build_rule_action_embed(
+        self,
+        *,
+        title: str,
+        description: str,
+        colour: discord.Colour,
+    ) -> discord.Embed:
         rules = await self.service.list_rules(self.guild_id)
         self._hydrate_existing_rule_select(rules)
-        lines = [
-            f"`{rule.id}` {rule.rule_type}/{rule.action_type}/{rule.severity} - {rule.violation_description}"
-            for rule in rules
-        ]
-        embed = discord.Embed(
-            title="Configurar regras de analise",
-            description="Escolha tipo, acao e severidade para cadastrar uma nova regra. Para remover, selecione uma regra existente.",
-            colour=discord.Colour.red(),
+        field_name, field_value, self.rule_page, self.rule_pages_count = _build_rule_summary(
+            rules,
+            self.rule_page,
         )
+        selected = await self._selected_rule()
+        selected_value = (
+            f"`{selected.id}` {selected.rule_type}/{selected.action_type}/{selected.severity}\n"
+            f"{selected.violation_description}"
+            if selected is not None
+            else "Nenhuma regra selecionada."
+        )
+        embed = discord.Embed(title=title, description=description, colour=colour)
         embed.add_field(
-            name="Nova regra",
-            value=(
-                f"tipo=`{self.selected_rule_type or '-'}`\n"
-                f"acao=`{self.selected_action_type or '-'}`\n"
-                f"severidade=`{self.selected_severity or '-'}`"
-            ),
+            name="Selecionada",
+            value=_build_embed_field_value([selected_value], empty_message="Nenhuma regra selecionada."),
             inline=False,
         )
         embed.add_field(
-            name="Regras atuais",
-            value="\n".join(lines) if lines else "Nenhuma regra configurada.",
+            name=field_name,
+            value=field_value,
             inline=False,
         )
         return embed
 
-    @discord.ui.button(label="Criar regra", style=discord.ButtonStyle.success)
-    async def create_button(
+    @discord.ui.button(label="Anterior", style=discord.ButtonStyle.secondary, row=2)
+    async def previous_rule_page_button(
         self,
         interaction: discord.Interaction,
         button: discord.ui.Button,
     ) -> None:
-        if not self.selected_rule_type or not self.selected_action_type or not self.selected_severity:
+        self.rule_page = max(0, self.rule_page - 1)
+        self.selected_rule_id = None
+        await safe_refresh_view(
+            self._interaction_scope,
+            interaction,
+            self,
+            embed=await self.build_embed(),
+        )
+
+    @discord.ui.button(label="Proxima", style=discord.ButtonStyle.secondary, row=2)
+    async def next_rule_page_button(
+        self,
+        interaction: discord.Interaction,
+        button: discord.ui.Button,
+    ) -> None:
+        self.rule_page += 1
+        self.selected_rule_id = None
+        await safe_refresh_view(
+            self._interaction_scope,
+            interaction,
+            self,
+            embed=await self.build_embed(),
+        )
+
+
+class RuleUpdateView(RuleActionView):
+    async def select_rule(self, interaction: discord.Interaction, rule_id: int) -> None:
+        rule = await self.service.get_rule(rule_id)
+        if rule is None or rule.guild_id != self.guild_id:
             await interaction.response.send_message(
-                "Selecione tipo, acao e severidade antes de criar a regra.",
+                "A regra selecionada nao esta mais configurada neste servidor.",
+                ephemeral=True,
+            )
+            return
+
+        self.selected_rule_id = rule.id
+        await safe_refresh_view(
+            self._interaction_scope,
+            interaction,
+            self,
+            embed=await self.build_embed(),
+        )
+
+    async def build_embed(self) -> discord.Embed:
+        return await self._build_rule_action_embed(
+            title="Atualizar regra de analise",
+            description="Selecione uma regra existente e abra o formulario para editar os campos.",
+            colour=discord.Colour.blurple(),
+        )
+
+    @discord.ui.button(label="Abrir formulario", style=discord.ButtonStyle.primary, row=1)
+    async def open_form_button(
+        self,
+        interaction: discord.Interaction,
+        button: discord.ui.Button,
+    ) -> None:
+        existing = await self._selected_rule()
+        if existing is None:
+            await interaction.response.send_message(
+                "Selecione uma regra existente antes de atualizar.",
                 ephemeral=True,
             )
             return
 
         await interaction.response.send_modal(
-            RuleCreateModal(
-                rule_type=self.selected_rule_type,
-                action_type=self.selected_action_type,
-                severity=self.selected_severity,
+            RuleConfigModal(
+                rule_id=existing.id,
                 guild_id=self.guild_id,
                 service=self.service,
                 settings_view=self.settings_view,
                 author_id=self.author_id,
+                selected_rule_type=existing.rule_type,
+                selected_action_type=existing.action_type,
+                selected_severity=existing.severity,
+                existing_description=existing.violation_description,
+                panel_view=self,
             )
         )
 
-    @discord.ui.button(label="Remover regra", style=discord.ButtonStyle.danger)
+
+class RuleRemoveView(RuleActionView):
+    async def build_embed(self) -> discord.Embed:
+        return await self._build_rule_action_embed(
+            title="Remover regra de analise",
+            description="Selecione uma regra ativa para remover.",
+            colour=discord.Colour.red(),
+        )
+
+    @discord.ui.button(label="Remover regra", style=discord.ButtonStyle.danger, row=1)
     async def remove_button(
         self,
         interaction: discord.Interaction,
@@ -1032,13 +1957,19 @@ class RuleManagementView(ManagedView):
 
         self.selected_rule_id = None
         await self.settings_view.refresh_message()
-        await safe_refresh_view(
+        if not await safe_refresh_view(
             self._interaction_scope,
             interaction,
             self,
             embed=await self.build_embed(),
+        ):
+            return
+        await safe_followup_send(
+            self._interaction_scope,
+            interaction,
+            "Regra removida com sucesso.",
+            ephemeral=True,
         )
-        await interaction.followup.send("Regra removida com sucesso.", ephemeral=True)
 
 
 class AIAnalysisSettingsView(discord.ui.View):
@@ -1119,32 +2050,32 @@ class AIAnalysisSettingsView(discord.ui.View):
         )
         embed.add_field(
             name="Checklist obrigatorio",
-            value="\n".join(snapshot.checklist_lines),
+            value=_build_embed_field_value(snapshot.checklist_lines, empty_message="Nenhuma pendencia obrigatoria."),
             inline=False,
         )
         embed.add_field(
             name="Canais monitorados",
-            value="\n".join(snapshot.watched_channels) if snapshot.watched_channels else "Nenhum canal monitorado.",
+            value=_build_embed_field_value(snapshot.watched_channels, empty_message="Nenhum canal monitorado."),
             inline=False,
         )
         embed.add_field(
             name="Plataformas",
-            value="\n".join(snapshot.platforms) if snapshot.platforms else "Nenhuma plataforma configurada.",
+            value=_build_embed_field_value(snapshot.platforms, empty_message="Nenhuma plataforma configurada."),
             inline=False,
         )
         embed.add_field(
             name="Regras",
-            value="\n".join(snapshot.rules) if snapshot.rules else "Nenhuma regra configurada.",
+            value=_build_embed_field_value(snapshot.rules, empty_message="Nenhuma regra configurada."),
             inline=False,
         )
         embed.add_field(
             name="Canais de log",
-            value="\n".join(snapshot.log_channels) if snapshot.log_channels else "Nenhum canal de log configurado.",
+            value=_build_embed_field_value(snapshot.log_channels, empty_message="Nenhum canal de log configurado."),
             inline=False,
         )
         embed.add_field(
             name="Proximos passos",
-            value="\n".join(snapshot.next_steps),
+            value=_build_embed_field_value(snapshot.next_steps, empty_message="Nenhuma pendencia obrigatoria."),
             inline=False,
         )
         return embed
