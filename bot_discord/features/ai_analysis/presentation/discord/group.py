@@ -34,6 +34,21 @@ class AiAnalysisAdminGroup(BaseAdminGroup):
             log_scope="ai_analysis",
         )
         self.service = service
+        for command_name in (
+            "channel_watch",
+            "channel_interval",
+            "channel_unwatch",
+            "log_channel_add",
+            "log_channels_list",
+            "log_channel_remove",
+            "platform_add",
+            "platforms_list",
+            "platform_status_update",
+            "rule_add",
+            "rules_list",
+            "rule_remove",
+        ):
+            self.remove_command(command_name)
 
     async def _build_setup_progress_message(self, guild_id: int) -> str:
         return await self.service.get_setup_progress_message(guild_id)
@@ -454,7 +469,7 @@ class AiAnalysisAdminGroup(BaseAdminGroup):
 
     @app_commands.command(
         name="settings",
-        description="Exibir a configuracao atual de analise por IA para este servidor",
+        description="Exibir a configurações atuais de análise por IA.",
     )
     async def settings(self, interaction: discord.Interaction) -> None:
         if not await self._defer_ephemeral(interaction):

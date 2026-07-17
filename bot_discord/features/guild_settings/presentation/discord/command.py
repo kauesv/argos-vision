@@ -13,7 +13,7 @@ def build_settings_command(
 ) -> app_commands.Command:
     @app_commands.command(
         name="settings",
-        description="Exibe o painel global de configuracao deste servidor",
+        description="Exibe o painel global de configurações.",
     )
     @app_commands.guild_only()
     @app_commands.default_permissions(administrator=True)

@@ -35,10 +35,17 @@ class QueueAdminGroup(BaseAdminGroup):
             log_scope="queue",
         )
         self.service = service
+        for command_name in (
+            "list_reprocessable",
+            "show",
+            "reprocess",
+            "purge",
+        ):
+            self.remove_command(command_name)
 
     @app_commands.command(
         name="panel",
-        description="Abrir painel guiado para inspecao e acoes da fila.",
+        description="Abrir painel guiado para inspeção e ações da fila.",
     )
     async def panel(self, interaction: discord.Interaction) -> None:
         if not await self._defer_ephemeral(interaction):

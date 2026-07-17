@@ -38,10 +38,16 @@ class AIUsageAdminGroup(BaseAdminGroup):
             log_scope="ai_usage",
         )
         self.service = service
+        for command_name in (
+            "details_channel",
+            "details_server",
+            "details_platform",
+        ):
+            self.remove_command(command_name)
 
     @app_commands.command(
         name="panel",
-        description="Abrir painel guiado para relatorios de uso da IA.",
+        description="Abrir painel guiado para relatórios de uso da IA.",
     )
     async def panel(self, interaction: discord.Interaction) -> None:
         if interaction.guild_id is None:
