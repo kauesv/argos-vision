@@ -26,8 +26,8 @@ async def _process_ai_analysis_batch(batch_id: int, payload: dict[str, Any]) -> 
             if batch is None:
                 raise LookupError(f"Batch {batch_id} nao encontrado para processamento.")
 
-            # Obtem as regras
-            rules = await repository.rules.list_rules(batch.guild_id)
+            # Obtem as regras com as acoes vinculadas
+            rules = await repository.actions.list_rules_with_actions(batch.guild_id)
             if not rules:
                 raise ValueError(f"Nenhuma regra de IA configurada para guild={batch.guild_id}.")
 

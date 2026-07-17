@@ -9,6 +9,9 @@ __pycache__/
 # Documentação
 docs/
 
+# banco
+backup/
+
 # IAs
 .codex
 .agents

@@ -6,6 +6,7 @@ from typing import Literal
 SeverityLevel = Literal["low", "medium", "high"]
 BatchStatus = Literal["pending", "processing", "processed", "failed"]
 BatchTriggerType = Literal["scheduled", "manual_reprocess", "retry", "unknown"]
+RuleActionTypeValue = Literal["ban", "kick", "add_role", "notification", "mute"]
 
 
 @dataclass(slots=True)
@@ -67,11 +68,51 @@ class AIAnalysisRuleConfig:
     guild_id: int = 0
     rule_type: str = ""
     violation_description: str = ""
-    action_type: str = ""
     severity: SeverityLevel = "medium"
     deleted_at: datetime | None = None
     updated_at: datetime | None = None
     created_at: datetime | None = None
+
+
+@dataclass(slots=True)
+class AIAnalysisActionConfig:
+    id: int | None = None
+    guild_id: int = 0
+    name: str = ""
+    action_type: RuleActionTypeValue = "notification"
+    delete_message_seconds: int | None = None
+    duration_seconds: int | None = None
+    role_id: int | None = None
+    message_template: str | None = None
+    is_enabled: bool = True
+    deleted_at: datetime | None = None
+    updated_at: datetime | None = None
+    created_at: datetime | None = None
+
+
+@dataclass(slots=True)
+class AIAnalysisRuleActionConfig:
+    id: int | None = None
+    guild_id: int = 0
+    rule_id: int = 0
+    action_id: int = 0
+    execution_order: int = 1
+    is_enabled: bool = True
+    deleted_at: datetime | None = None
+    updated_at: datetime | None = None
+    created_at: datetime | None = None
+
+
+@dataclass(slots=True)
+class AIAnalysisRuleAction:
+    rule_action: AIAnalysisRuleActionConfig
+    action: AIAnalysisActionConfig
+
+
+@dataclass(slots=True)
+class AIAnalysisRuleWithActions:
+    rule: AIAnalysisRuleConfig
+    actions: list[AIAnalysisRuleAction]
 
 
 @dataclass(slots=True)

@@ -7,7 +7,7 @@ from langchain.chat_models import init_chat_model
 from pydantic import BaseModel, Field
 
 from domain.enums import AIProvider
-from domain.models import AIAnalysisPlatformConfig, AIAnalysisRuleConfig
+from domain.models import AIAnalysisPlatformConfig, AIAnalysisRuleWithActions
 
 
 class AIAnalysisViolation(BaseModel):
@@ -28,9 +28,6 @@ class AIAnalysisViolation(BaseModel):
     )
     violation_description: str = Field(
         description="Exact violation_description copied from the matched configured rule."
-    )
-    action_type: str = Field(
-        description="Exact action_type copied from the matched configured rule."
     )
     severity: str = Field(
         description="Exact severity copied from the matched configured rule."
@@ -193,7 +190,7 @@ and metadata. </rule>
 </rule>
 
 <rule>
-  Copy rule_id, rule_type, violation_description, action_type, and severity
+  Copy rule_id, rule_type, violation_description, and severity
   exactly from the matched configured rule.
 </rule>
 
@@ -340,7 +337,7 @@ class AIAnalysisService:
     @staticmethod
     def _build_prompt(
         queue_payload: Mapping[str, Any],
-        rules: Sequence[AIAnalysisRuleConfig],
+        rules: Sequence[AIAnalysisRuleWithActions],
     ) -> str:
         return json.dumps(
             {
@@ -349,11 +346,20 @@ class AIAnalysisService:
                 "collection_minutes": queue_payload.get("collection_minutes"),
                 "rules": [
                     {
-                        "rule_id": rule.id,
-                        "rule_type": rule.rule_type,
-                        "violation_description": rule.violation_description,
-                        "action_type": rule.action_type,
-                        "severity": rule.severity,
+                        "rule_id": rule.rule.id,
+                        "rule_type": rule.rule.rule_type,
+                        "violation_description": rule.rule.violation_description,
+                        "severity": rule.rule.severity,
+                        "actions": [
+                            {
+                                "rule_action_id": item.rule_action.id,
+                                "action_id": item.action.id,
+                                "name": item.action.name,
+                                "action_type": item.action.action_type,
+                                "execution_order": item.rule_action.execution_order,
+                            }
+                            for item in rule.actions
+                        ],
                     }
                     for rule in rules
                 ],
@@ -379,7 +385,7 @@ class AIAnalysisService:
     def invoke(
         self,
         queue_payload: Mapping[str, Any],
-        rules: Sequence[AIAnalysisRuleConfig],
+        rules: Sequence[AIAnalysisRuleWithActions],
     ) -> AIAnalysisResult:
         if not rules:
             raise ValueError("The AI analysis agent requires at least one configured rule.")
@@ -402,7 +408,7 @@ class AIAnalysisService:
     async def ainvoke(
         self,
         queue_payload: Mapping[str, Any],
-        rules: Sequence[AIAnalysisRuleConfig],
+        rules: Sequence[AIAnalysisRuleWithActions],
     ) -> AIAnalysisResult:
         if not rules:
             raise ValueError("The AI analysis agent requires at least one configured rule.")

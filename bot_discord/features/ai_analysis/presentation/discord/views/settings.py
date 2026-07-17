@@ -18,9 +18,11 @@ from bot_discord.integrations.discord.choices import (
     SEVERITY_CHOICES,
 )
 from domain.models import (
+    AIAnalysisActionConfig,
     AIAnalysisChannelConfig,
     AIAnalysisLogChannelConfig,
     AIAnalysisPlatformConfig,
+    AIAnalysisRuleAction,
     AIAnalysisRuleConfig,
 )
 
@@ -328,6 +330,138 @@ class PlatformConfigModal(discord.ui.Modal, title="Atualizar plataforma de IA"):
         )
 
 
+def _action_config_value(action: AIAnalysisActionConfig) -> str:
+    if action.action_type == "ban":
+        return str(action.delete_message_seconds or 86400)
+    if action.action_type == "mute":
+        return str(action.duration_seconds or 3600)
+    if action.action_type == "add_role":
+        return str(action.role_id or "")
+    if action.action_type == "notification":
+        return action.message_template or ""
+    return ""
+
+
+class ActionConfigModal(discord.ui.Modal, title="Configurar acao de regra"):
+    def __init__(
+        self,
+        *,
+        guild_id: int,
+        service: AIAnalysisConfigurationService,
+        settings_view: "AIAnalysisSettingsView",
+        author_id: int,
+        action_id: int | None = None,
+        existing_action: AIAnalysisActionConfig | None = None,
+        panel_view: ManagedView | None = None,
+    ) -> None:
+        super().__init__()
+        self.action_id = action_id
+        self.guild_id = guild_id
+        self.service = service
+        self.settings_view = settings_view
+        self.author_id = author_id
+        self.panel_view = panel_view
+        selected_action_type = existing_action.action_type if existing_action is not None else None
+        self.action_type = discord.ui.Label(
+            text="Tipo da acao",
+            component=discord.ui.Select(
+                placeholder="Selecione o tipo da acao",
+                options=[
+                    discord.SelectOption(
+                        label=choice.name,
+                        value=choice.value,
+                        default=choice.value == selected_action_type,
+                    )
+                    for choice in ACTION_CHOICES
+                ],
+                min_values=1,
+                max_values=1,
+            ),
+        )
+        self.name = discord.ui.TextInput(
+            label="Nome da acao",
+            min_length=1,
+            max_length=80,
+            placeholder="Ex.: Mute 1h",
+            default=existing_action.name if existing_action is not None else None,
+        )
+        self.config_value = discord.ui.TextInput(
+            label="Valor da configuracao",
+            required=False,
+            min_length=0,
+            max_length=1000,
+            style=discord.TextStyle.paragraph,
+            placeholder="ban: segundos apagados | mute: segundos | add_role: role_id | notification: template",
+            default=_action_config_value(existing_action) if existing_action is not None else None,
+        )
+        self.add_item(self.action_type)
+        self.add_item(self.name)
+        self.add_item(self.config_value)
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        if interaction.user.id != self.author_id:
+            await interaction.response.send_message(
+                "Apenas quem executou o comando pode usar este modal.",
+                ephemeral=True,
+            )
+            return
+
+        action_type = self.action_type.component.values[0]
+        value = str(self.config_value).strip()
+        delete_message_seconds: int | None = None
+        duration_seconds: int | None = None
+        role_id: int | None = None
+        message_template: str | None = None
+        try:
+            if action_type == "ban" and value:
+                delete_message_seconds = int(value)
+            elif action_type == "mute" and value:
+                duration_seconds = int(value)
+            elif action_type == "add_role":
+                role_id = int(value)
+            elif action_type == "notification":
+                message_template = value or None
+        except ValueError:
+            await interaction.response.send_message(
+                "Valor da configuracao invalido para o tipo de acao selecionado.",
+                ephemeral=True,
+            )
+            return
+
+        if not await safe_defer(AI_ANALYSIS_SETTINGS_SCOPE, interaction, ephemeral=True, thinking=True):
+            return
+
+        try:
+            action = await self.service.upsert_action(
+                guild_id=self.guild_id,
+                name=str(self.name),
+                action_type=action_type,
+                delete_message_seconds=delete_message_seconds,
+                duration_seconds=duration_seconds,
+                role_id=role_id,
+                message_template=message_template,
+                action_id=self.action_id,
+            )
+        except ValueError as exc:
+            await safe_followup_send(
+                AI_ANALYSIS_SETTINGS_SCOPE,
+                interaction,
+                str(exc),
+                ephemeral=True,
+            )
+            return
+
+        await self.settings_view.refresh_message()
+        if self.panel_view is not None:
+            await self.panel_view._refresh_message()
+        await safe_followup_send(
+            AI_ANALYSIS_SETTINGS_SCOPE,
+            interaction,
+            f"Acao `{action.name}` salva como `{action.action_type}`.",
+            ephemeral=True,
+        )
+
+
 class RuleConfigModal(discord.ui.Modal, title="Configurar regra de analise"):
     def __init__(
         self,
@@ -338,9 +472,10 @@ class RuleConfigModal(discord.ui.Modal, title="Configurar regra de analise"):
         author_id: int,
         rule_id: int | None = None,
         selected_rule_type: str | None = None,
-        selected_action_type: str | None = None,
         selected_severity: str | None = None,
         existing_description: str | None = None,
+        actions: list[AIAnalysisActionConfig] | None = None,
+        selected_action_ids: list[int] | None = None,
         panel_view: ManagedView | None = None,
     ) -> None:
         super().__init__()
@@ -350,6 +485,8 @@ class RuleConfigModal(discord.ui.Modal, title="Configurar regra de analise"):
         self.settings_view = settings_view
         self.author_id = author_id
         self.panel_view = panel_view
+        self.actions = actions or []
+        selected_action_ids = selected_action_ids or []
         self.rule_type = discord.ui.Label(
             text="Tipo da regra",
             component=discord.ui.Select(
@@ -366,20 +503,21 @@ class RuleConfigModal(discord.ui.Modal, title="Configurar regra de analise"):
                 max_values=1,
             ),
         )
-        self.action_type = discord.ui.Label(
-            text="Acao",
+        self.rule_actions = discord.ui.Label(
+            text="Acoes da regra",
             component=discord.ui.Select(
-                placeholder="Selecione a acao",
+                placeholder="Selecione uma ou mais acoes",
                 options=[
                     discord.SelectOption(
-                        label=choice.name,
-                        value=choice.value,
-                        default=choice.value == selected_action_type,
+                        label=_truncate_component_text(f"{action.name} | {action.action_type}"),
+                        value=str(action.id),
+                        default=action.id in selected_action_ids,
                     )
-                    for choice in ACTION_CHOICES
+                    for action in self.actions[:25]
+                    if action.id is not None
                 ],
                 min_values=1,
-                max_values=1,
+                max_values=max(1, min(len(self.actions), 25)),
             ),
         )
         self.severity = discord.ui.Label(
@@ -407,7 +545,7 @@ class RuleConfigModal(discord.ui.Modal, title="Configurar regra de analise"):
             default=existing_description,
         )
         self.add_item(self.rule_type)
-        self.add_item(self.action_type)
+        self.add_item(self.rule_actions)
         self.add_item(self.severity)
         self.add_item(self.violation_description)
 
@@ -426,10 +564,31 @@ class RuleConfigModal(discord.ui.Modal, title="Configurar regra de analise"):
             guild_id=self.guild_id,
             rule_type=self.rule_type.component.values[0],
             violation_description=str(self.violation_description),
-            action_type=self.action_type.component.values[0],
             severity=self.severity.component.values[0],
             rule_id=self.rule_id,
         )
+        if rule.id is None:
+            await safe_followup_send(
+                AI_ANALYSIS_SETTINGS_SCOPE,
+                interaction,
+                "Nao foi possivel identificar a regra salva para vincular as acoes.",
+                ephemeral=True,
+            )
+            return
+        try:
+            await self.service.replace_rule_actions(
+                guild_id=self.guild_id,
+                rule_id=rule.id,
+                action_ids=[int(value) for value in self.rule_actions.component.values],
+            )
+        except ValueError as exc:
+            await safe_followup_send(
+                AI_ANALYSIS_SETTINGS_SCOPE,
+                interaction,
+                str(exc),
+                ephemeral=True,
+            )
+            return
 
         await self.settings_view.refresh_message()
         if self.panel_view is not None:
@@ -437,7 +596,7 @@ class RuleConfigModal(discord.ui.Modal, title="Configurar regra de analise"):
         await safe_followup_send(
             AI_ANALYSIS_SETTINGS_SCOPE,
             interaction,
-            f"Regra `{rule.rule_type}` salva com acao `{rule.action_type}` e severidade `{rule.severity}`.",
+            f"Regra `{rule.rule_type}` salva com severidade `{rule.severity}`.",
             ephemeral=True,
         )
 
@@ -589,6 +748,44 @@ class ExistingRuleSelect(discord.ui.Select["RuleActionView"]):
 
     async def callback(self, interaction: discord.Interaction) -> None:
         await self.view.select_rule(interaction, int(self.values[0]))
+
+
+class ExistingActionSelect(discord.ui.Select["ActionActionView"]):
+    def __init__(self, options: list[discord.SelectOption]) -> None:
+        super().__init__(
+            placeholder="Selecione uma acao existente",
+            options=options,
+            min_values=1,
+            max_values=1,
+        )
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        self.view.selected_action_id = int(self.values[0])
+        await safe_refresh_view(
+            self.view._interaction_scope,
+            interaction,
+            self.view,
+            embed=await self.view.build_embed(),
+        )
+
+
+class ExistingRuleActionSelect(discord.ui.Select["RuleActionLinkRemoveView"]):
+    def __init__(self, options: list[discord.SelectOption]) -> None:
+        super().__init__(
+            placeholder="Selecione um vinculo regra-acao",
+            options=options,
+            min_values=1,
+            max_values=1,
+        )
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        self.view.selected_rule_action_id = int(self.values[0])
+        await safe_refresh_view(
+            self.view._interaction_scope,
+            interaction,
+            self.view,
+            embed=await self.view.build_embed(),
+        )
 
 
 def _build_watched_channel_lines(configs: list[AIAnalysisChannelConfig]) -> list[str]:
@@ -984,9 +1181,53 @@ def _build_platform_options(configs: list[AIAnalysisPlatformConfig]) -> list[dis
     ]
 
 
+def _build_action_lines(actions: list[AIAnalysisActionConfig]) -> list[str]:
+    return [
+        f"`{action.id}` {action.name}/{action.action_type} - {'ativa' if action.is_enabled else 'inativa'}"
+        for action in actions
+    ]
+
+
+def _build_action_options(actions: list[AIAnalysisActionConfig]) -> list[discord.SelectOption]:
+    return [
+        discord.SelectOption(
+            label=_truncate_component_text(f"{action.name} | {action.action_type}"),
+            value=str(action.id),
+            description=f"Acao {action.id}",
+        )
+        for action in actions[:25]
+        if action.id is not None
+    ]
+
+
+def _build_rule_action_lines(rule_actions: list[AIAnalysisRuleAction]) -> list[str]:
+    return [
+        (
+            f"`{item.rule_action.id}` regra `{item.rule_action.rule_id}` -> "
+            f"acao `{item.action.id}` {item.action.name}/{item.action.action_type} "
+            f"(ordem {item.rule_action.execution_order})"
+        )
+        for item in rule_actions
+    ]
+
+
+def _build_rule_action_options(rule_actions: list[AIAnalysisRuleAction]) -> list[discord.SelectOption]:
+    return [
+        discord.SelectOption(
+            label=_truncate_component_text(
+                f"{item.rule_action.rule_id} -> {item.action.name} | ordem {item.rule_action.execution_order}"
+            ),
+            value=str(item.rule_action.id),
+            description=f"Vinculo {item.rule_action.id}",
+        )
+        for item in rule_actions[:25]
+        if item.rule_action.id is not None
+    ]
+
+
 def _build_rule_lines(rules: list[AIAnalysisRuleConfig]) -> list[str]:
     return [
-        f"`{rule.id}` {rule.rule_type}/{rule.action_type}/{rule.severity} - {rule.violation_description}"
+        f"`{rule.id}` {rule.rule_type}/{rule.severity} - {rule.violation_description}"
         for rule in rules
     ]
 
@@ -994,7 +1235,7 @@ def _build_rule_lines(rules: list[AIAnalysisRuleConfig]) -> list[str]:
 def _build_rule_options(rules: list[AIAnalysisRuleConfig]) -> list[discord.SelectOption]:
     return [
         discord.SelectOption(
-            label=_truncate_component_text(f"{rule.rule_type} | {rule.action_type} | {rule.severity}"),
+            label=_truncate_component_text(f"{rule.rule_type} | {rule.severity}"),
             value=str(rule.id),
             description=f"Regra {rule.id}",
         )
@@ -1548,6 +1789,287 @@ class PlatformUpdateView(PlatformActionView):
         )
 
 
+class ActionManagementView(SectionSubView):
+    _interaction_scope = "ai_analysis.settings.actions"
+
+    def __init__(
+        self,
+        *,
+        author_id: int,
+        service: AIAnalysisConfigurationService,
+        guild_id: int,
+        settings_view: "AIAnalysisSettingsView",
+    ) -> None:
+        super().__init__(
+            author_id=author_id,
+            service=service,
+            guild_id=guild_id,
+            settings_view=settings_view,
+        )
+
+    async def _replace_with(
+        self,
+        interaction: discord.Interaction,
+        view: ManagedView,
+    ) -> None:
+        view.message = self.message or interaction.message
+        await safe_refresh_view(
+            self._interaction_scope,
+            interaction,
+            view,
+            embed=await view.build_embed(),
+        )
+
+    async def build_embed(self) -> discord.Embed:
+        actions = await self.service.list_actions(self.guild_id)
+        embed = discord.Embed(
+            title="Configurar acoes de regras",
+            description="Crie, atualize ou remova acoes reutilizaveis para vincular nas regras.",
+            colour=discord.Colour.blurple(),
+        )
+        embed.add_field(
+            name="Acoes atuais",
+            value=_build_embed_field_value(
+                _build_action_lines(actions),
+                empty_message="Nenhuma acao configurada.",
+            ),
+            inline=False,
+        )
+        return embed
+
+    @discord.ui.button(label="Criar acao", style=discord.ButtonStyle.success)
+    async def create_action_button(
+        self,
+        interaction: discord.Interaction,
+        button: discord.ui.Button,
+    ) -> None:
+        await self._replace_with(
+            interaction,
+            ActionCreateView(
+                author_id=self.author_id,
+                service=self.service,
+                guild_id=self.guild_id,
+                settings_view=self.settings_view,
+            ),
+        )
+
+    @discord.ui.button(label="Atualizar acao", style=discord.ButtonStyle.primary)
+    async def update_action_button(
+        self,
+        interaction: discord.Interaction,
+        button: discord.ui.Button,
+    ) -> None:
+        await self._replace_with(
+            interaction,
+            ActionUpdateView(
+                author_id=self.author_id,
+                service=self.service,
+                guild_id=self.guild_id,
+                settings_view=self.settings_view,
+            ),
+        )
+
+    @discord.ui.button(label="Remover acao", style=discord.ButtonStyle.danger)
+    async def remove_action_button(
+        self,
+        interaction: discord.Interaction,
+        button: discord.ui.Button,
+    ) -> None:
+        await self._replace_with(
+            interaction,
+            ActionRemoveView(
+                author_id=self.author_id,
+                service=self.service,
+                guild_id=self.guild_id,
+                settings_view=self.settings_view,
+            ),
+        )
+
+
+class ActionSubView(SectionSubView):
+    _interaction_scope = "ai_analysis.settings.actions"
+    parent_view_cls = ActionManagementView
+
+
+class ActionCreateView(ActionSubView):
+    async def build_embed(self) -> discord.Embed:
+        actions = await self.service.list_actions(self.guild_id)
+        embed = discord.Embed(
+            title="Criar acao de regra",
+            description="Abra o formulario para definir tipo e parametros da acao.",
+            colour=discord.Colour.green(),
+        )
+        embed.add_field(
+            name="Acoes atuais",
+            value=_build_embed_field_value(
+                _build_action_lines(actions),
+                empty_message="Nenhuma acao configurada.",
+            ),
+            inline=False,
+        )
+        return embed
+
+    @discord.ui.button(label="Abrir formulario", style=discord.ButtonStyle.success)
+    async def create_button(
+        self,
+        interaction: discord.Interaction,
+        button: discord.ui.Button,
+    ) -> None:
+        await interaction.response.send_modal(
+            ActionConfigModal(
+                guild_id=self.guild_id,
+                service=self.service,
+                settings_view=self.settings_view,
+                author_id=self.author_id,
+                panel_view=self,
+            )
+        )
+
+
+class ActionActionView(ActionSubView):
+    def __init__(
+        self,
+        *,
+        author_id: int,
+        service: AIAnalysisConfigurationService,
+        guild_id: int,
+        settings_view: "AIAnalysisSettingsView",
+    ) -> None:
+        super().__init__(
+            author_id=author_id,
+            service=service,
+            guild_id=guild_id,
+            settings_view=settings_view,
+        )
+        self.selected_action_id: int | None = None
+        self.existing_action_select: ExistingActionSelect | None = None
+        self._hydrate_existing_action_select([])
+
+    def _hydrate_existing_action_select(self, actions: list[AIAnalysisActionConfig]) -> None:
+        if self.existing_action_select is not None:
+            self.remove_item(self.existing_action_select)
+            self.existing_action_select = None
+        if not actions:
+            return
+        self.existing_action_select = ExistingActionSelect(_build_action_options(actions))
+        self.add_item(self.existing_action_select)
+
+    async def _selected_action(self) -> AIAnalysisActionConfig | None:
+        if self.selected_action_id is None:
+            return None
+        action = await self.service.get_action(self.selected_action_id)
+        if action is None or action.guild_id != self.guild_id:
+            return None
+        return action
+
+    async def _build_action_embed(
+        self,
+        *,
+        title: str,
+        description: str,
+        colour: discord.Colour,
+    ) -> discord.Embed:
+        actions = await self.service.list_actions(self.guild_id)
+        self._hydrate_existing_action_select(actions)
+        selected = await self._selected_action()
+        selected_value = (
+            f"`{selected.id}` {selected.name}/{selected.action_type}"
+            if selected is not None
+            else "Nenhuma acao selecionada."
+        )
+        embed = discord.Embed(title=title, description=description, colour=colour)
+        embed.add_field(
+            name="Selecionada",
+            value=selected_value,
+            inline=False,
+        )
+        embed.add_field(
+            name="Acoes atuais",
+            value=_build_embed_field_value(
+                _build_action_lines(actions),
+                empty_message="Nenhuma acao configurada.",
+            ),
+            inline=False,
+        )
+        return embed
+
+
+class ActionUpdateView(ActionActionView):
+    async def build_embed(self) -> discord.Embed:
+        return await self._build_action_embed(
+            title="Atualizar acao de regra",
+            description="Selecione uma acao existente e abra o formulario para editar.",
+            colour=discord.Colour.blurple(),
+        )
+
+    @discord.ui.button(label="Abrir formulario", style=discord.ButtonStyle.primary, row=1)
+    async def open_form_button(
+        self,
+        interaction: discord.Interaction,
+        button: discord.ui.Button,
+    ) -> None:
+        existing = await self._selected_action()
+        if existing is None:
+            await interaction.response.send_message(
+                "Selecione uma acao existente antes de atualizar.",
+                ephemeral=True,
+            )
+            return
+        await interaction.response.send_modal(
+            ActionConfigModal(
+                action_id=existing.id,
+                existing_action=existing,
+                guild_id=self.guild_id,
+                service=self.service,
+                settings_view=self.settings_view,
+                author_id=self.author_id,
+                panel_view=self,
+            )
+        )
+
+
+class ActionRemoveView(ActionActionView):
+    async def build_embed(self) -> discord.Embed:
+        return await self._build_action_embed(
+            title="Remover acao de regra",
+            description="Selecione uma acao para remover.",
+            colour=discord.Colour.red(),
+        )
+
+    @discord.ui.button(label="Remover acao", style=discord.ButtonStyle.danger, row=1)
+    async def remove_button(
+        self,
+        interaction: discord.Interaction,
+        button: discord.ui.Button,
+    ) -> None:
+        existing = await self._selected_action()
+        if existing is None:
+            await interaction.response.send_message(
+                "Selecione uma acao existente antes de remover.",
+                ephemeral=True,
+            )
+            return
+        try:
+            await self.service.remove_action(existing.id or 0)
+        except ValueError as exc:
+            await interaction.response.send_message(str(exc), ephemeral=True)
+            return
+        self.selected_action_id = None
+        await self.settings_view.refresh_message()
+        await safe_refresh_view(
+            self._interaction_scope,
+            interaction,
+            self,
+            embed=await self.build_embed(),
+        )
+        await safe_followup_send(
+            self._interaction_scope,
+            interaction,
+            "Acao removida com sucesso.",
+            ephemeral=True,
+        )
+
+
 class RuleManagementView(ManagedView):
     _interaction_scope = "ai_analysis.settings.rules"
 
@@ -1649,6 +2171,38 @@ class RuleManagementView(ManagedView):
             ),
         )
 
+    @discord.ui.button(label="Configurar acoes", style=discord.ButtonStyle.secondary, row=1)
+    async def action_config_button(
+        self,
+        interaction: discord.Interaction,
+        button: discord.ui.Button,
+    ) -> None:
+        await self._replace_with(
+            interaction,
+            ActionManagementView(
+                author_id=self.author_id,
+                service=self.service,
+                guild_id=self.guild_id,
+                settings_view=self.settings_view,
+            ),
+        )
+
+    @discord.ui.button(label="Vinculos regra-acao", style=discord.ButtonStyle.secondary, row=1)
+    async def rule_action_links_button(
+        self,
+        interaction: discord.Interaction,
+        button: discord.ui.Button,
+    ) -> None:
+        await self._replace_with(
+            interaction,
+            RuleActionLinkRemoveView(
+                author_id=self.author_id,
+                service=self.service,
+                guild_id=self.guild_id,
+                settings_view=self.settings_view,
+            ),
+        )
+
     @discord.ui.button(label="Anterior", style=discord.ButtonStyle.secondary, row=1)
     async def previous_rule_page_button(
         self,
@@ -1678,6 +2232,9 @@ class RuleManagementView(ManagedView):
         )
 
 
+ActionManagementView.parent_view_cls = RuleManagementView
+
+
 class RuleSubView(SectionSubView):
     _interaction_scope = "ai_analysis.settings.rules"
     parent_view_cls = RuleManagementView
@@ -1703,20 +2260,30 @@ class RuleCreateView(RuleSubView):
 
     async def build_embed(self) -> discord.Embed:
         rules = await self.service.list_rules(self.guild_id)
+        actions = await self.service.list_actions(self.guild_id)
         field_name, field_value, self.rule_page, self.rule_pages_count = _build_rule_summary(
             rules,
             self.rule_page,
         )
         self.previous_rule_page_button.disabled = self.rule_page <= 0
         self.next_rule_page_button.disabled = self.rule_page >= self.rule_pages_count - 1
+        self.create_button.disabled = not actions
         embed = discord.Embed(
             title="Criar regra de analise",
-            description="Abra o formulario para definir tipo, acao, severidade e descricao.",
+            description="Abra o formulario para definir tipo, acoes, severidade e descricao.",
             colour=discord.Colour.green(),
         )
         embed.add_field(
             name=field_name,
             value=field_value,
+            inline=False,
+        )
+        embed.add_field(
+            name="Acoes disponiveis",
+            value=_build_embed_field_value(
+                _build_action_lines(actions),
+                empty_message="Crie ao menos uma acao antes de criar regras.",
+            ),
             inline=False,
         )
         return embed
@@ -1727,12 +2294,20 @@ class RuleCreateView(RuleSubView):
         interaction: discord.Interaction,
         button: discord.ui.Button,
     ) -> None:
+        actions = await self.service.list_actions(self.guild_id)
+        if not actions:
+            await interaction.response.send_message(
+                "Crie ao menos uma acao antes de criar uma regra.",
+                ephemeral=True,
+            )
+            return
         await interaction.response.send_modal(
             RuleConfigModal(
                 guild_id=self.guild_id,
                 service=self.service,
                 settings_view=self.settings_view,
                 author_id=self.author_id,
+                actions=actions,
                 panel_view=self,
             )
         )
@@ -1838,7 +2413,7 @@ class RuleActionView(RuleSubView):
         )
         selected = await self._selected_rule()
         selected_value = (
-            f"`{selected.id}` {selected.rule_type}/{selected.action_type}/{selected.severity}\n"
+            f"`{selected.id}` {selected.rule_type}/{selected.severity}\n"
             f"{selected.violation_description}"
             if selected is not None
             else "Nenhuma regra selecionada."
@@ -1925,6 +2500,18 @@ class RuleUpdateView(RuleActionView):
                 ephemeral=True,
             )
             return
+        actions = await self.service.list_actions(self.guild_id)
+        if not actions:
+            await interaction.response.send_message(
+                "Crie ao menos uma acao antes de atualizar uma regra.",
+                ephemeral=True,
+            )
+            return
+        selected_links = await self.service.list_rule_actions(
+            self.guild_id,
+            existing.id,
+            include_disabled=True,
+        )
 
         await interaction.response.send_modal(
             RuleConfigModal(
@@ -1934,9 +2521,10 @@ class RuleUpdateView(RuleActionView):
                 settings_view=self.settings_view,
                 author_id=self.author_id,
                 selected_rule_type=existing.rule_type,
-                selected_action_type=existing.action_type,
                 selected_severity=existing.severity,
                 existing_description=existing.violation_description,
+                actions=actions,
+                selected_action_ids=[item.action.id for item in selected_links if item.action.id is not None],
                 panel_view=self,
             )
         )
@@ -1981,6 +2569,95 @@ class RuleRemoveView(RuleActionView):
             self._interaction_scope,
             interaction,
             "Regra removida com sucesso.",
+            ephemeral=True,
+        )
+
+
+class RuleActionLinkRemoveView(RuleSubView):
+    def __init__(
+        self,
+        *,
+        author_id: int,
+        service: AIAnalysisConfigurationService,
+        guild_id: int,
+        settings_view: "AIAnalysisSettingsView",
+    ) -> None:
+        super().__init__(
+            author_id=author_id,
+            service=service,
+            guild_id=guild_id,
+            settings_view=settings_view,
+        )
+        self.selected_rule_action_id: int | None = None
+        self.existing_rule_action_select: ExistingRuleActionSelect | None = None
+        self._hydrate_existing_rule_action_select([])
+
+    def _hydrate_existing_rule_action_select(self, rule_actions: list[AIAnalysisRuleAction]) -> None:
+        if self.existing_rule_action_select is not None:
+            self.remove_item(self.existing_rule_action_select)
+            self.existing_rule_action_select = None
+        if not rule_actions:
+            return
+        self.existing_rule_action_select = ExistingRuleActionSelect(_build_rule_action_options(rule_actions))
+        self.add_item(self.existing_rule_action_select)
+
+    async def build_embed(self) -> discord.Embed:
+        rule_actions = await self.service.list_rule_actions(
+            self.guild_id,
+            include_disabled=True,
+        )
+        self._hydrate_existing_rule_action_select(rule_actions)
+        selected_value = (
+            f"Vinculo `{self.selected_rule_action_id}` selecionado."
+            if self.selected_rule_action_id is not None
+            else "Nenhum vinculo selecionado."
+        )
+        embed = discord.Embed(
+            title="Vinculos regra-acao",
+            description="Visualize ou remova vinculos entre regras e acoes.",
+            colour=discord.Colour.blurple(),
+        )
+        embed.add_field(name="Selecionado", value=selected_value, inline=False)
+        embed.add_field(
+            name="Vinculos atuais",
+            value=_build_embed_field_value(
+                _build_rule_action_lines(rule_actions),
+                empty_message="Nenhum vinculo configurado.",
+            ),
+            inline=False,
+        )
+        return embed
+
+    @discord.ui.button(label="Remover vinculo", style=discord.ButtonStyle.danger, row=1)
+    async def remove_button(
+        self,
+        interaction: discord.Interaction,
+        button: discord.ui.Button,
+    ) -> None:
+        if self.selected_rule_action_id is None:
+            await interaction.response.send_message(
+                "Selecione um vinculo antes de remover.",
+                ephemeral=True,
+            )
+            return
+        try:
+            await self.service.unlink_rule_action(self.guild_id, self.selected_rule_action_id)
+        except (LookupError, ValueError) as exc:
+            await interaction.response.send_message(str(exc), ephemeral=True)
+            return
+
+        self.selected_rule_action_id = None
+        await self.settings_view.refresh_message()
+        await safe_refresh_view(
+            self._interaction_scope,
+            interaction,
+            self,
+            embed=await self.build_embed(),
+        )
+        await safe_followup_send(
+            self._interaction_scope,
+            interaction,
+            "Vinculo removido com sucesso.",
             ephemeral=True,
         )
 

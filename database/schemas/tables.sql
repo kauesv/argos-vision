@@ -58,12 +58,80 @@ CREATE TABLE IF NOT EXISTS ai_analysis_rule_config (
     guild_id BIGINT NOT NULL,
     rule_type TEXT NOT NULL,
     violation_description TEXT NOT NULL,
-    action_type TEXT NOT NULL,
     severity TEXT NOT NULL CHECK (severity IN ('low','medium','high')),
     deleted_at TIMESTAMPTZ NULL,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(id, guild_id),
     FOREIGN KEY (guild_id) REFERENCES guild(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS ai_analysis_action_config (
+    id BIGSERIAL PRIMARY KEY,
+    guild_id BIGINT NOT NULL,
+    name TEXT NOT NULL CHECK (NULLIF(TRIM(name), '') IS NOT NULL),
+    action_type TEXT NOT NULL CHECK (     
+        action_type IN ('ban', 'kick', 'add_role', 'notification', 'mute')                              
+    ),
+
+    delete_message_seconds INTEGER NULL CHECK (delete_message_seconds IS NULL OR delete_message_seconds BETWEEN 0 AND 604800),
+    duration_seconds INTEGER NULL CHECK (duration_seconds IS NULL OR duration_seconds BETWEEN 1 AND 2419200),
+    role_id BIGINT NULL,
+    message_template TEXT NULL,
+
+    is_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+    deleted_at TIMESTAMPTZ NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(id, guild_id),
+    FOREIGN KEY (guild_id) REFERENCES guild(id) ON DELETE CASCADE,
+
+    CHECK (
+        (action_type = 'ban'
+            AND delete_message_seconds IS NOT NULL
+            AND duration_seconds IS NULL
+            AND role_id IS NULL
+            AND message_template IS NULL)
+        OR
+        (action_type = 'kick'
+            AND delete_message_seconds IS NULL
+            AND duration_seconds IS NULL
+            AND role_id IS NULL
+            AND message_template IS NULL)
+        OR
+        (action_type = 'mute'
+            AND duration_seconds IS NOT NULL
+            AND delete_message_seconds IS NULL
+            AND role_id IS NULL
+            AND message_template IS NULL)
+        OR
+        (action_type = 'add_role'
+            AND role_id IS NOT NULL
+            AND delete_message_seconds IS NULL
+            AND duration_seconds IS NULL
+            AND message_template IS NULL)
+        OR
+        (action_type = 'notification'
+            AND NULLIF(TRIM(message_template), '') IS NOT NULL
+            AND delete_message_seconds IS NULL
+            AND duration_seconds IS NULL
+            AND role_id IS NULL)
+    )
+);
+
+CREATE TABLE IF NOT EXISTS ai_analysis_rule_action (
+    id BIGSERIAL PRIMARY KEY,
+    guild_id BIGINT NOT NULL,
+    rule_id BIGINT NOT NULL,
+    action_id BIGINT NOT NULL,
+    execution_order INTEGER NOT NULL CHECK (execution_order > 0),
+    is_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+    deleted_at TIMESTAMPTZ NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (guild_id) REFERENCES guild(id) ON DELETE CASCADE,
+    FOREIGN KEY (rule_id, guild_id) REFERENCES ai_analysis_rule_config(id, guild_id) ON DELETE CASCADE,                         
+    FOREIGN KEY (action_id, guild_id) REFERENCES ai_analysis_action_config(id, guild_id) ON DELETE CASCADE
 );
 
 CREATE TABLE IF NOT EXISTS ai_analysis_batch (
@@ -110,3 +178,24 @@ CREATE INDEX IF NOT EXISTS idx_ai_analysis_batch_source_batch_id
 
 CREATE INDEX IF NOT EXISTS idx_ai_analysis_channel_config_guild_id_channel_id
     ON ai_analysis_channel_config (guild_id, channel_id);
+
+CREATE INDEX IF NOT EXISTS idx_ai_analysis_action_config_guild_id
+    ON ai_analysis_action_config (guild_id);
+
+CREATE INDEX IF NOT EXISTS idx_ai_analysis_rule_action_guild_rule_order
+    ON ai_analysis_rule_action (guild_id, rule_id, execution_order);
+
+CREATE INDEX IF NOT EXISTS idx_ai_analysis_rule_action_guild_action
+    ON ai_analysis_rule_action (guild_id, action_id);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_ai_analysis_rule_action_active_action
+    ON ai_analysis_rule_action (guild_id, rule_id, action_id)
+    WHERE deleted_at IS NULL;
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_ai_analysis_rule_action_active_order
+    ON ai_analysis_rule_action (guild_id, rule_id, execution_order)
+    WHERE deleted_at IS NULL;
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_ai_analysis_action_config_active_name
+    ON ai_analysis_action_config (guild_id, name)
+    WHERE deleted_at IS NULL;

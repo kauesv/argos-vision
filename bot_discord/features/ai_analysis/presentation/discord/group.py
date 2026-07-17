@@ -47,6 +47,12 @@ class AiAnalysisAdminGroup(BaseAdminGroup):
             "rule_add",
             "rules_list",
             "rule_remove",
+            "action_add",
+            "actions_list",
+            "action_remove",
+            "rule_action_add",
+            "rule_actions_list",
+            "rule_action_remove",
         ):
             self.remove_command(command_name)
 
@@ -363,7 +369,6 @@ class AiAnalysisAdminGroup(BaseAdminGroup):
     )
     @app_commands.choices(
         rule_type=RULE_TYPE_CHOICES,
-        action_type=ACTION_CHOICES,
         severity=SEVERITY_CHOICES,
     )
     async def rule_add(
@@ -371,7 +376,6 @@ class AiAnalysisAdminGroup(BaseAdminGroup):
         interaction: discord.Interaction,
         rule_type: app_commands.Choice[str],
         violation_description: app_commands.Range[str, 1, 1000],
-        action_type: app_commands.Choice[str],
         severity: app_commands.Choice[str],
     ) -> None:
         if not await self._defer_ephemeral(interaction):
@@ -382,13 +386,12 @@ class AiAnalysisAdminGroup(BaseAdminGroup):
             guild_id=interaction.guild_id,
             rule_type=rule_type.value,
             violation_description=violation_description,
-            action_type=action_type.value,
             severity=severity.value,
         )
 
         await interaction.followup.send(
             (
-                f"Rule `{rule.rule_type}` saved with action `{rule.action_type}` and severity `{rule.severity}`. "
+                f"Rule `{rule.rule_type}` saved with severity `{rule.severity}`. "
                 f"{await self._build_setup_progress_message(interaction.guild_id)}"
             ),
             ephemeral=True,
@@ -413,7 +416,7 @@ class AiAnalysisAdminGroup(BaseAdminGroup):
 
         lines = [
             (
-                f"{rule.id} - `{rule.rule_type}` | `{rule.action_type}` | `{rule.severity}`"
+                f"{rule.id} - `{rule.rule_type}` | `{rule.severity}`"
                 f" - {rule.violation_description}"
             )
             for rule in rules
@@ -463,7 +466,206 @@ class AiAnalysisAdminGroup(BaseAdminGroup):
             return
 
         await interaction.followup.send(
-            f"Regra `{rule.id}` removida: `{rule.rule_type}` com acao `{rule.action_type}`.",
+            f"Regra `{rule.id}` removida: `{rule.rule_type}`.",
+            ephemeral=True,
+        )
+
+    @app_commands.command(
+        name="action_add",
+        description="Cria uma acao reutilizavel para regras de analise por IA.",
+    )
+    @app_commands.choices(action_type=ACTION_CHOICES)
+    async def action_add(
+        self,
+        interaction: discord.Interaction,
+        name: app_commands.Range[str, 1, 80],
+        action_type: app_commands.Choice[str],
+        delete_message_seconds: int | None = None,
+        duration_seconds: int | None = None,
+        role: discord.Role | None = None,
+        message_template: str | None = None,
+    ) -> None:
+        if not await self._defer_ephemeral(interaction):
+            return
+        await self._ensure_guild(interaction)
+
+        try:
+            action = await self.service.upsert_action(
+                guild_id=interaction.guild_id,
+                name=name,
+                action_type=action_type.value,
+                delete_message_seconds=delete_message_seconds,
+                duration_seconds=duration_seconds,
+                role_id=role.id if role is not None else None,
+                message_template=message_template,
+            )
+        except ValueError as exc:
+            await interaction.followup.send(str(exc), ephemeral=True)
+            return
+
+        await interaction.followup.send(
+            f"Acao `{action.id}` criada: `{action.name}` (`{action.action_type}`).",
+            ephemeral=True,
+        )
+
+    @app_commands.command(
+        name="actions_list",
+        description="Lista as acoes de analise por IA configuradas neste servidor.",
+    )
+    async def actions_list(self, interaction: discord.Interaction) -> None:
+        if not await self._defer_ephemeral(interaction):
+            return
+        await self._ensure_guild(interaction)
+
+        actions = await self.service.list_actions(interaction.guild_id)
+        if not actions:
+            await interaction.followup.send(
+                "Nenhuma acao de analise por IA esta configurada neste servidor.",
+                ephemeral=True,
+            )
+            return
+
+        lines = [
+            (
+                f"{action.id} - `{action.name}` | `{action.action_type}` | "
+                f"{'ativa' if action.is_enabled else 'inativa'}"
+            )
+            for action in actions
+        ]
+        view = PaginatedEmbedView(
+            author_id=interaction.user.id,
+            pages=paginate_lines(
+                title="Acoes configuradas",
+                lines=lines,
+                empty_message="Nenhuma acao configurada.",
+            ),
+        )
+        await view.send(interaction, ephemeral=True)
+
+    @app_commands.command(
+        name="action_remove",
+        description="Remove uma acao de analise por IA pelo ID.",
+    )
+    async def action_remove(
+        self,
+        interaction: discord.Interaction,
+        action_id: app_commands.Range[int, 1, 999999999],
+    ) -> None:
+        if not await self._defer_ephemeral(interaction):
+            return
+        await self._ensure_guild(interaction)
+
+        action = await self.service.get_action(action_id)
+        if action is None or action.guild_id != interaction.guild_id:
+            await interaction.followup.send(
+                f"A acao `{action_id}` nao esta configurada neste servidor.",
+                ephemeral=True,
+            )
+            return
+
+        try:
+            await self.service.remove_action(action_id)
+        except ValueError as exc:
+            await interaction.followup.send(str(exc), ephemeral=True)
+            return
+        await interaction.followup.send(
+            f"Acao `{action.id}` removida: `{action.name}`.",
+            ephemeral=True,
+        )
+
+    @app_commands.command(
+        name="rule_action_add",
+        description="Vincula uma acao existente a uma regra existente.",
+    )
+    async def rule_action_add(
+        self,
+        interaction: discord.Interaction,
+        rule_id: app_commands.Range[int, 1, 999999999],
+        action_id: app_commands.Range[int, 1, 999999999],
+        execution_order: app_commands.Range[int, 1, 100] = 1,
+    ) -> None:
+        if not await self._defer_ephemeral(interaction):
+            return
+        await self._ensure_guild(interaction)
+
+        try:
+            link = await self.service.link_action_to_rule(
+                guild_id=interaction.guild_id,
+                rule_id=rule_id,
+                action_id=action_id,
+                execution_order=execution_order,
+            )
+        except (LookupError, ValueError) as exc:
+            await interaction.followup.send(str(exc), ephemeral=True)
+            return
+
+        await interaction.followup.send(
+            (
+                f"Vinculo `{link.id}` criado: regra `{link.rule_id}` -> "
+                f"acao `{link.action_id}` na ordem `{link.execution_order}`."
+            ),
+            ephemeral=True,
+        )
+
+    @app_commands.command(
+        name="rule_actions_list",
+        description="Lista os vinculos entre regras e acoes.",
+    )
+    async def rule_actions_list(
+        self,
+        interaction: discord.Interaction,
+        rule_id: int | None = None,
+    ) -> None:
+        if not await self._defer_ephemeral(interaction):
+            return
+        await self._ensure_guild(interaction)
+
+        rule_actions = await self.service.list_rule_actions(interaction.guild_id, rule_id)
+        if not rule_actions:
+            await interaction.followup.send(
+                "Nenhum vinculo entre regra e acao esta configurado neste servidor.",
+                ephemeral=True,
+            )
+            return
+
+        lines = [
+            (
+                f"{item.rule_action.id} - regra `{item.rule_action.rule_id}` -> "
+                f"acao `{item.action.id}` `{item.action.name}`/`{item.action.action_type}` "
+                f"(ordem {item.rule_action.execution_order})"
+            )
+            for item in rule_actions
+        ]
+        view = PaginatedEmbedView(
+            author_id=interaction.user.id,
+            pages=paginate_lines(
+                title="Vinculos regra-acao",
+                lines=lines,
+                empty_message="Nenhum vinculo configurado.",
+            ),
+        )
+        await view.send(interaction, ephemeral=True)
+
+    @app_commands.command(
+        name="rule_action_remove",
+        description="Remove um vinculo entre regra e acao pelo ID do vinculo.",
+    )
+    async def rule_action_remove(
+        self,
+        interaction: discord.Interaction,
+        rule_action_id: app_commands.Range[int, 1, 999999999],
+    ) -> None:
+        if not await self._defer_ephemeral(interaction):
+            return
+        await self._ensure_guild(interaction)
+
+        try:
+            await self.service.unlink_rule_action(interaction.guild_id, rule_action_id)
+        except (LookupError, ValueError) as exc:
+            await interaction.followup.send(str(exc), ephemeral=True)
+            return
+        await interaction.followup.send(
+            f"Vinculo regra-acao `{rule_action_id}` removido.",
             ephemeral=True,
         )
 

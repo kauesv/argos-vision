@@ -11,7 +11,6 @@ class RuleRepository(BaseRepository):
             guild_id=row["guild_id"],
             rule_type=row["rule_type"],
             violation_description=row["violation_description"],
-            action_type=row["action_type"],
             severity=row["severity"],
             deleted_at=cls._parse_datetime(row["deleted_at"]),
             updated_at=cls._parse_datetime(row["updated_at"]),
@@ -27,18 +26,16 @@ class RuleRepository(BaseRepository):
                         guild_id,
                         rule_type,
                         violation_description,
-                        action_type,
                         severity,
                         deleted_at
                     )
-                    VALUES (?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?)
                     RETURNING id
                     """,
                     (
                         rule.guild_id,
                         rule.rule_type,
                         rule.violation_description,
-                        rule.action_type,
                         rule.severity,
                         self._serialize_datetime(rule.deleted_at),
                     ),
@@ -52,16 +49,14 @@ class RuleRepository(BaseRepository):
                         guild_id,
                         rule_type,
                         violation_description,
-                        action_type,
                         severity,
                         deleted_at
                     )
-                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?)
                     ON CONFLICT(id) DO UPDATE SET
                         guild_id = excluded.guild_id,
                         rule_type = excluded.rule_type,
                         violation_description = excluded.violation_description,
-                        action_type = excluded.action_type,
                         severity = excluded.severity,
                         deleted_at = excluded.deleted_at,
                         updated_at = CURRENT_TIMESTAMP
@@ -71,7 +66,6 @@ class RuleRepository(BaseRepository):
                         rule.guild_id,
                         rule.rule_type,
                         rule.violation_description,
-                        rule.action_type,
                         rule.severity,
                         self._serialize_datetime(rule.deleted_at),
                     ),
@@ -91,7 +85,7 @@ class RuleRepository(BaseRepository):
         include_deleted: bool = False,
     ) -> AIAnalysisRuleConfig | None:
         query = """
-            SELECT id, guild_id, rule_type, violation_description, action_type, severity, deleted_at, updated_at, created_at
+            SELECT id, guild_id, rule_type, violation_description, severity, deleted_at, updated_at, created_at
             FROM ai_analysis_rule_config
             WHERE id = ?
         """
@@ -111,7 +105,7 @@ class RuleRepository(BaseRepository):
         include_deleted: bool = False,
     ) -> list[AIAnalysisRuleConfig]:
         query = """
-            SELECT id, guild_id, rule_type, violation_description, action_type, severity, deleted_at, updated_at, created_at
+            SELECT id, guild_id, rule_type, violation_description, severity, deleted_at, updated_at, created_at
             FROM ai_analysis_rule_config
         """
         clauses: list[str] = []
@@ -133,6 +127,16 @@ class RuleRepository(BaseRepository):
 
     async def soft_delete_rule(self, rule_id: int) -> None:
         async with self._database.connect() as connection:
+            await connection.execute(
+                """
+                UPDATE ai_analysis_rule_action
+                SET deleted_at = CURRENT_TIMESTAMP,
+                    is_enabled = FALSE,
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE rule_id = ? AND deleted_at IS NULL
+                """,
+                (rule_id,),
+            )
             await connection.execute(
                 """
                 UPDATE ai_analysis_rule_config
