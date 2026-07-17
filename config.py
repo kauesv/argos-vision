@@ -26,6 +26,8 @@ class Settings(BaseSettings):
     rq_retry_max: int = Field(default=2, alias="RQ_RETRY_MAX")
     rq_job_ttl: int | None = Field(default=1800, alias="RQ_JOB_TTL")
 
+    api_key_encryption_key: str | None = Field(default=None, alias="API_KEY_ENCRYPTION_KEY")
+
     langsmith_tracing: bool = Field(default=True, alias="LANGSMITH_TRACING")
     langsmith_endpoint: str | None = Field(default=None, alias="LANGSMITH_ENDPOINT")
     langsmith_api_key: str | None = Field(default=None, alias="LANGSMITH_API_KEY")

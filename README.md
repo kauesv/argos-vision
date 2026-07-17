@@ -97,6 +97,7 @@ RQ_RESULT_TTL="432000"
 RQ_FAILURE_TTL="1209600"
 RQ_RETRY_MAX="2"
 RQ_JOB_TTL="1800"
+API_KEY_ENCRYPTION_KEY=""
 ```
 
 Notas:
@@ -104,6 +105,7 @@ Notas:
 - `GUILD_ID` existe no exemplo, mas não é consumido pelo código atual.
 - `DISCORD_TOKEN` é obrigatório.
 - `REDIS_URL` precisa apontar para a mesma instância usada pelo bot e pelo worker.
+- `API_KEY_ENCRYPTION_KEY` é obrigatório para cadastrar ou ler API keys criptografadas de provedores de IA. Gere com `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`.
 
 ## Execução local
 

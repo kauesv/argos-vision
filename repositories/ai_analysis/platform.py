@@ -1,6 +1,7 @@
 from domain.models import AIAnalysisPlatformConfig
 
 from repositories.base import BaseRepository
+from utils.crypto import decrypt_secret, encrypt_secret
 
 
 class PlatformRepository(BaseRepository):
@@ -11,7 +12,7 @@ class PlatformRepository(BaseRepository):
             guild_id=row["guild_id"],
             organization=row["organization"],
             model=row["model"],
-            api_key=row["api_key"],
+            api_key=decrypt_secret(row["api_key"]),
             is_enabled=row["is_enabled"],
             deleted_at=cls._parse_datetime(row["deleted_at"]),
             updated_at=cls._parse_datetime(row["updated_at"]),
@@ -22,6 +23,7 @@ class PlatformRepository(BaseRepository):
         self,
         config: AIAnalysisPlatformConfig,
     ) -> AIAnalysisPlatformConfig:
+        encrypted_api_key = encrypt_secret(config.api_key)
         async with self._database.connect() as connection:
             if config.is_enabled:
                 await connection.execute(
@@ -56,7 +58,7 @@ class PlatformRepository(BaseRepository):
                     config.guild_id,
                     config.organization,
                     config.model,
-                    config.api_key,
+                    encrypted_api_key,
                     config.is_enabled,
                     self._serialize_datetime(config.deleted_at),
                 ),

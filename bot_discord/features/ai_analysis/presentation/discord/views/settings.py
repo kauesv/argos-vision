@@ -257,10 +257,11 @@ class PlatformConfigModal(discord.ui.Modal, title="Atualizar plataforma de IA"):
     )
     api_key = discord.ui.TextInput(
         label="API key",
-        min_length=1,
+        required=False,
+        min_length=0,
         max_length=300,
         style=discord.TextStyle.paragraph,
-        placeholder="Cole a chave da plataforma",
+        placeholder="Deixe vazio para manter a chave atual",
     )
 
     def __init__(
@@ -283,7 +284,6 @@ class PlatformConfigModal(discord.ui.Modal, title="Atualizar plataforma de IA"):
         self.panel_view = panel_view
         if existing is not None:
             self.model.default = existing.model
-            self.api_key.default = existing.api_key
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
         if interaction.user.id != self.author_id:
@@ -296,11 +296,24 @@ class PlatformConfigModal(discord.ui.Modal, title="Atualizar plataforma de IA"):
         if not await safe_defer(AI_ANALYSIS_SETTINGS_SCOPE, interaction, ephemeral=True, thinking=True):
             return
 
+        api_key = str(self.api_key).strip()
+        if not api_key:
+            existing = await self.service.get_platform_config(self.guild_id, self.provider)
+            if existing is None:
+                await safe_followup_send(
+                    AI_ANALYSIS_SETTINGS_SCOPE,
+                    interaction,
+                    "Esta plataforma nao esta mais configurada. Cadastre novamente para salvar uma chave.",
+                    ephemeral=True,
+                )
+                return
+            api_key = existing.api_key
+
         config = await self.service.upsert_platform_config(
             guild_id=self.guild_id,
             organization=self.provider,
             model=str(self.model),
-            api_key=str(self.api_key),
+            api_key=api_key,
             is_enabled=True,
         )
 
