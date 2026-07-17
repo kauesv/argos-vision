@@ -19,11 +19,18 @@ from bot_discord.integrations.discord.ui.interaction import (
 )
 from utils.formatting import format_int_ptbr, format_money_usd
 
-PERIOD_OPTIONS = [
-    discord.SelectOption(label="hours", value="hours"),
-    discord.SelectOption(label="days", value="days"),
-    discord.SelectOption(label="month", value="month"),
-]
+PERIOD_TYPES = ("hours", "days", "month")
+
+
+def build_period_options(selected_period_type: str) -> list[discord.SelectOption]:
+    return [
+        discord.SelectOption(
+            label=period_type,
+            value=period_type,
+            default=period_type == selected_period_type,
+        )
+        for period_type in PERIOD_TYPES
+    ]
 
 
 def render_report(report: UsageReport) -> str:
@@ -87,28 +94,6 @@ class PeriodSelection:
     year: int | None = None
 
 
-class PeriodSelect(discord.ui.Select["AIUsageReportView"]):
-    def __init__(self) -> None:
-        super().__init__(
-            placeholder="Selecione o tipo de periodo",
-            options=PERIOD_OPTIONS,
-            min_values=1,
-            max_values=1,
-            row=0,
-        )
-
-    async def callback(self, interaction: discord.Interaction) -> None:
-        self.view.period.period_type = self.values[0]
-        if self.view.period.period_type != "month":
-            self.view.period.year = None
-        await safe_refresh_view(
-            self.view._interaction_scope,
-            interaction,
-            self.view,
-            embed=await self.view.build_embed(),
-        )
-
-
 class PlatformSelect(discord.ui.Select["AIUsageReportView"]):
     def __init__(self, options: list[discord.SelectOption]) -> None:
         super().__init__(
@@ -121,7 +106,9 @@ class PlatformSelect(discord.ui.Select["AIUsageReportView"]):
 
     async def callback(self, interaction: discord.Interaction) -> None:
         if self.values[0] == "__no_platform__":
-            await interaction.response.send_message(
+            await safe_send_message(
+                self.view._interaction_scope,
+                interaction,
                 "Nenhuma plataforma configurada para este servidor.",
                 ephemeral=True,
             )
@@ -133,54 +120,113 @@ class PlatformSelect(discord.ui.Select["AIUsageReportView"]):
             self.view._interaction_scope,
             interaction,
             self.view,
-            embed=await self.view.build_embed(),
+            embed=await self.view._build_embed(),
         )
 
 
 class PeriodModal(discord.ui.Modal, title="Configurar periodo do relatorio"):
-    value = discord.ui.TextInput(
-        label="Valor",
-        min_length=1,
-        max_length=3,
-        placeholder="Ex.: 24, 7 ou 6",
-    )
-    year = discord.ui.TextInput(
-        label="Ano (somente para month)",
-        required=False,
-        min_length=4,
-        max_length=4,
-        placeholder="Ex.: 2026",
-    )
-
     def __init__(self, *, view: "AIUsageReportView") -> None:
         super().__init__()
         self.view = view
+        self.period_type = discord.ui.Label(
+            text="Tipo de periodo",
+            component=discord.ui.Select(
+                placeholder="Selecione o tipo de periodo",
+                options=build_period_options(view.period.period_type),
+                min_values=1,
+                max_values=1,
+            ),
+        )
+        self.value = discord.ui.TextInput(
+            label="Valor",
+            min_length=1,
+            max_length=3,
+            placeholder="Ex.: 24, 7 ou 6",
+        )
+        self.year = discord.ui.TextInput(
+            label="Ano (somente para month)",
+            required=False,
+            min_length=4,
+            max_length=4,
+            placeholder="Ex.: 2026",
+        )
         self.value.default = str(view.period.value)
         self.year.default = str(view.period.year) if view.period.year is not None else ""
+        self.add_item(self.period_type)
+        self.add_item(self.value)
+        self.add_item(self.year)
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
+        if interaction.user.id != self.view.author_id:
+            await safe_send_message(
+                self.view._interaction_scope,
+                interaction,
+                "Apenas quem executou o comando pode usar este modal.",
+                ephemeral=True,
+            )
+            return
+
         try:
             value = int(str(self.value))
         except ValueError:
-            await interaction.response.send_message("Informe um valor numerico valido.", ephemeral=True)
+            await safe_send_message(
+                self.view._interaction_scope,
+                interaction,
+                "Informe um valor numerico valido.",
+                ephemeral=True,
+            )
             return
 
+        if value < 1 or value > 720:
+            await safe_send_message(
+                self.view._interaction_scope,
+                interaction,
+                "O valor deve estar entre 1 e 720.",
+                ephemeral=True,
+            )
+            return
+
+        period_type = self.period_type.component.values[0]
         year_text = str(self.year).strip()
         year = None
-        if year_text:
+        if period_type == "month" and year_text:
             try:
                 year = int(year_text)
             except ValueError:
-                await interaction.response.send_message("O ano precisa ser numerico.", ephemeral=True)
+                await safe_send_message(
+                    self.view._interaction_scope,
+                    interaction,
+                    "O ano precisa ser numerico.",
+                    ephemeral=True,
+                )
                 return
 
-        self.view.period.value = value
-        self.view.period.year = year
-        await safe_refresh_view(
+            if year < 2000 or year > 9999:
+                await safe_send_message(
+                    self.view._interaction_scope,
+                    interaction,
+                    "O ano deve estar entre 2000 e 9999.",
+                    ephemeral=True,
+                )
+                return
+
+        if not await safe_defer(
             self.view._interaction_scope,
             interaction,
-            self.view,
-            embed=await self.view.build_embed(),
+            ephemeral=True,
+            thinking=True,
+        ):
+            return
+
+        self.view.period.period_type = period_type
+        self.view.period.value = value
+        self.view.period.year = year
+        await self.view.refresh_message()
+        await safe_followup_send(
+            self.view._interaction_scope,
+            interaction,
+            "Periodo atualizado.",
+            ephemeral=True,
         )
 
 
@@ -205,7 +251,6 @@ class AIUsageReportView(discord.ui.View):
         self.selected_model: str | None = None
         self.usage_service = usage_service
         self.message: discord.Message | None = None
-        self.add_item(PeriodSelect())
         self.platform_select = PlatformSelect(
             [
                 discord.SelectOption(
@@ -235,6 +280,11 @@ class AIUsageReportView(discord.ui.View):
         if self.message is not None:
             await self.message.edit(view=self)
 
+    async def refresh_message(self) -> None:
+        if self.message is None:
+            return
+        await self.message.edit(embed=await self._build_embed(), view=self)
+
     async def _sync_platform_select(self) -> None:
         platforms = await self.usage_service.list_platform_configs(self.guild_id)
         if not platforms:
@@ -247,20 +297,31 @@ class AIUsageReportView(discord.ui.View):
             ]
             self.platform_select.disabled = True
             self.platform_select.placeholder = "Nenhuma plataforma disponivel"
+            self.selected_provider = None
+            self.selected_model = None
             return
+
+        selected_still_exists = any(
+            config.organization == self.selected_provider and config.model == self.selected_model
+            for config in platforms
+        )
+        if self.selected_provider is not None and not selected_still_exists:
+            self.selected_provider = None
+            self.selected_model = None
 
         self.platform_select.options = [
             discord.SelectOption(
                 label=f"{config.organization} | {config.model}",
                 value=f"{config.organization}|{config.model}",
                 description="Ativa" if config.is_enabled else "Inativa",
+                default=config.organization == self.selected_provider and config.model == self.selected_model,
             )
             for config in platforms[:25]
         ]
         self.platform_select.disabled = False
         self.platform_select.placeholder = "Selecione um provider/modelo configurado"
 
-    async def build_embed(self) -> discord.Embed:
+    async def _build_embed(self) -> discord.Embed:
         await self._sync_platform_select()
         embed = discord.Embed(
             title="Painel de uso de IA",
@@ -297,7 +358,7 @@ class AIUsageReportView(discord.ui.View):
 
     async def send(self, interaction: discord.Interaction) -> None:
         message = await interaction.followup.send(
-            embed=await self.build_embed(),
+            embed=await self._build_embed(),
             view=self,
             ephemeral=True,
             wait=True,
@@ -362,7 +423,12 @@ class AIUsageReportView(discord.ui.View):
         button: discord.ui.Button,
     ) -> None:
         if self.channel_id is None:
-            await interaction.response.send_message("Canal atual indisponivel.", ephemeral=True)
+            await safe_send_message(
+                self._interaction_scope,
+                interaction,
+                "Canal atual indisponivel.",
+                ephemeral=True,
+            )
             return
         await self._send_report(
             interaction,
@@ -393,7 +459,9 @@ class AIUsageReportView(discord.ui.View):
         button: discord.ui.Button,
     ) -> None:
         if not self.selected_provider or not self.selected_model:
-            await interaction.response.send_message(
+            await safe_send_message(
+                self._interaction_scope,
+                interaction,
                 "Selecione uma plataforma antes de gerar este relatorio.",
                 ephemeral=True,
             )

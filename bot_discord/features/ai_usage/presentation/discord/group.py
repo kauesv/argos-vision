@@ -52,7 +52,7 @@ class AIUsageAdminGroup(BaseAdminGroup):
     async def panel(self, interaction: discord.Interaction) -> None:
         if interaction.guild_id is None:
             raise RuntimeError("Guild context is required for this command.")
-        if not await self._safe_defer(interaction, thinking=True, ephemeral=True):
+        if not await self._defer_ephemeral(interaction):
             return
         await self._ensure_guild(interaction)
         view = AIUsageReportView(
