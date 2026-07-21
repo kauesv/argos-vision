@@ -49,12 +49,6 @@ class GuildSettingsService:
                 enabled_label="Ativo" if ai_analysis_status.ai_analysis_enabled else "Desativado",
                 readiness_label="Pronto" if ai_analysis_status.is_ready else "Pendente",
                 summary=(f"Setup {ai_analysis_status.progress_label}")
-                # summary=(
-                #     f"Setup {ai_analysis_status.progress_label} | "
-                #     f"canais={ai_analysis_status.watched_channels_count} | "
-                #     f"plataformas_ativas={ai_analysis_status.enabled_platforms_count} | "
-                #     f"regras={ai_analysis_status.rules_count}"
-                # ),
             ),
         ]
 

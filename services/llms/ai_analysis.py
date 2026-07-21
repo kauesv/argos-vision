@@ -7,7 +7,7 @@ from langchain.chat_models import init_chat_model
 from pydantic import BaseModel, Field
 
 from domain.enums import AIProvider
-from domain.models import AIAnalysisPlatformConfig, AIAnalysisRuleWithActions
+from domain.models import AIAnalysisModelConfig, AIAnalysisRuleWithActions
 
 
 class AIAnalysisViolation(BaseModel):
@@ -269,24 +269,24 @@ Before returning the result, verify internally that:
 """
 
 def build_ai_analysis_model(
-    platform_config: AIAnalysisPlatformConfig,
+    model_config: AIAnalysisModelConfig,
     **kwargs: Any,
 ):
     try:
-        model_provider = MODEL_PROVIDERS[platform_config.organization]
+        model_provider = MODEL_PROVIDERS[model_config.organization]
     except KeyError as exc:
         supported = ", ".join(MODEL_PROVIDERS)
         raise ValueError(
-            f"Unsupported provider `{platform_config.organization}`. "
+            f"Unsupported provider `{model_config.organization}`. "
             f"Supported providers: {supported}."
         ) from exc
 
     options = {"temperature": 0, **kwargs}
-    if platform_config.api_key and model_provider != "ollama":
-        options["api_key"] = platform_config.api_key
+    if model_config.api_key and model_provider != "ollama":
+        options["api_key"] = model_config.api_key
 
     return init_chat_model(
-        model=platform_config.model,
+        model=model_config.model,
         model_provider=model_provider,
         **options,
     )
@@ -294,10 +294,10 @@ def build_ai_analysis_model(
 
 @dataclass(slots=True)
 class AIAnalysisService:
-    platform_config: AIAnalysisPlatformConfig
+    model_config: AIAnalysisModelConfig
 
     def build_model(self):
-        model = build_ai_analysis_model(self.platform_config)
+        model = build_ai_analysis_model(self.model_config)
         return model.with_structured_output(AIAnalysisResult)
 
     def _build_langsmith_config(
@@ -313,8 +313,8 @@ class AIAnalysisService:
             "guild_id": str(guild_id) if guild_id is not None else None,
             "channel_id": str(channel_id) if channel_id is not None else None,
             "batch_id": str(batch_id) if batch_id is not None else None,
-            "provider": self.platform_config.organization,
-            "model": self.platform_config.model,
+            "provider": self.model_config.organization,
+            "model": self.model_config.model,
         }
         metadata = {key: value for key, value in metadata.items() if value is not None}
 
@@ -325,8 +325,8 @@ class AIAnalysisService:
             tags.append(f"channel:{channel_id}")
         if batch_id is not None:
             tags.append(f"batch:{batch_id}")
-        tags.append(f"provider:{self.platform_config.organization}")
-        tags.append(f"model:{self.platform_config.model}")
+        tags.append(f"provider:{self.model_config.organization}")
+        tags.append(f"model:{self.model_config.model}")
 
         return {
             "run_name": "ai_analysis_llm",

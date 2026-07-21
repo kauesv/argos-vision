@@ -38,9 +38,21 @@ class AIAnalysisLogChannelConfig:
 
 
 @dataclass(slots=True)
-class AIAnalysisPlatformConfig:
+class AIAnalysisProviderConfig:
     id: int | None = None
     guild_id: int = 0
+    organization: str = ""
+    api_key: str = ""
+    deleted_at: datetime | None = None
+    updated_at: datetime | None = None
+    created_at: datetime | None = None
+
+
+@dataclass(slots=True)
+class AIAnalysisModelConfig:
+    id: int | None = None
+    guild_id: int = 0
+    provider_config_id: int | None = None
     organization: str = ""
     model: str = ""
     api_key: str = ""

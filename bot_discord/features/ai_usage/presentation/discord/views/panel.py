@@ -94,7 +94,7 @@ class PeriodSelection:
     year: int | None = None
 
 
-class PlatformSelect(discord.ui.Select["AIUsageReportView"]):
+class ModelSelect(discord.ui.Select["AIUsageReportView"]):
     def __init__(self, options: list[discord.SelectOption]) -> None:
         super().__init__(
             placeholder="Selecione um provider/modelo configurado",
@@ -105,11 +105,11 @@ class PlatformSelect(discord.ui.Select["AIUsageReportView"]):
         )
 
     async def callback(self, interaction: discord.Interaction) -> None:
-        if self.values[0] == "__no_platform__":
+        if self.values[0] == "__no_model__":
             await safe_send_message(
                 self.view._interaction_scope,
                 interaction,
-                "Nenhuma plataforma configurada para este servidor.",
+                "Nenhum modelo configurado para este servidor.",
                 ephemeral=True,
             )
             return
@@ -251,17 +251,17 @@ class AIUsageReportView(discord.ui.View):
         self.selected_model: str | None = None
         self.usage_service = usage_service
         self.message: discord.Message | None = None
-        self.platform_select = PlatformSelect(
+        self.model_select = ModelSelect(
             [
                 discord.SelectOption(
-                    label="Nenhuma plataforma configurada",
-                    value="__no_platform__",
-                    description="Cadastre uma plataforma em /ai_analysis settings",
+                    label="Nenhum modelo configurado",
+                    value="__no_model__",
+                    description="Cadastre provider e modelo em /ai_analysis settings",
                 )
             ]
         )
-        self.platform_select.disabled = True
-        self.add_item(self.platform_select)
+        self.model_select.disabled = True
+        self.add_item(self.model_select)
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id != self.author_id:
@@ -285,47 +285,47 @@ class AIUsageReportView(discord.ui.View):
             return
         await self.message.edit(embed=await self._build_embed(), view=self)
 
-    async def _sync_platform_select(self) -> None:
-        platforms = await self.usage_service.list_platform_configs(self.guild_id)
-        if not platforms:
-            self.platform_select.options = [
+    async def _sync_model_select(self) -> None:
+        models = await self.usage_service.list_model_configs(self.guild_id)
+        if not models:
+            self.model_select.options = [
                 discord.SelectOption(
-                    label="Nenhuma plataforma configurada",
-                    value="__no_platform__",
-                    description="Cadastre uma plataforma em /ai_analysis settings",
+                    label="Nenhum modelo configurado",
+                    value="__no_model__",
+                    description="Cadastre provider e modelo em /ai_analysis settings",
                 )
             ]
-            self.platform_select.disabled = True
-            self.platform_select.placeholder = "Nenhuma plataforma disponivel"
+            self.model_select.disabled = True
+            self.model_select.placeholder = "Nenhum modelo disponivel"
             self.selected_provider = None
             self.selected_model = None
             return
 
         selected_still_exists = any(
             config.organization == self.selected_provider and config.model == self.selected_model
-            for config in platforms
+            for config in models
         )
         if self.selected_provider is not None and not selected_still_exists:
             self.selected_provider = None
             self.selected_model = None
 
-        self.platform_select.options = [
+        self.model_select.options = [
             discord.SelectOption(
                 label=f"{config.organization} | {config.model}",
                 value=f"{config.organization}|{config.model}",
                 description="Ativa" if config.is_enabled else "Inativa",
                 default=config.organization == self.selected_provider and config.model == self.selected_model,
             )
-            for config in platforms[:25]
+            for config in models[:25]
         ]
-        self.platform_select.disabled = False
-        self.platform_select.placeholder = "Selecione um provider/modelo configurado"
+        self.model_select.disabled = False
+        self.model_select.placeholder = "Selecione um provider/modelo configurado"
 
     async def _build_embed(self) -> discord.Embed:
-        await self._sync_platform_select()
+        await self._sync_model_select()
         embed = discord.Embed(
             title="Painel de uso de IA",
-            description="Configure o periodo e gere relatorios do canal, servidor ou plataforma.",
+            description="Configure o periodo e gere relatorios do canal, servidor ou provider/modelo.",
             colour=discord.Colour.dark_blue(),
         )
         embed.add_field(
@@ -338,11 +338,11 @@ class AIUsageReportView(discord.ui.View):
             inline=False,
         )
         embed.add_field(
-            name="Plataforma selecionada",
+            name="Provider/modelo selecionado",
             value=(
                 f"`{self.selected_provider}` / `{self.selected_model}`"
                 if self.selected_provider and self.selected_model
-                else "Nenhuma plataforma selecionada."
+                else "Nenhum provider/modelo selecionado."
             ),
             inline=False,
         )
@@ -351,7 +351,7 @@ class AIUsageReportView(discord.ui.View):
             value=(
                 f"Canal atual: <#{self.channel_id}>\n" if self.channel_id else "Canal atual indisponivel.\n"
             )
-            + "Servidor atual: disponivel\nPlataforma: requer selecao acima",
+            + "Servidor atual: disponivel\nProvider/modelo: requer selecao acima",
             inline=False,
         )
         return embed
@@ -452,8 +452,8 @@ class AIUsageReportView(discord.ui.View):
             scope_label=f"servidor {self.guild_id}",
         )
 
-    @discord.ui.button(label="Relatorio da plataforma", style=discord.ButtonStyle.success, row=3)
-    async def platform_report_button(
+    @discord.ui.button(label="Relatorio do modelo", style=discord.ButtonStyle.success, row=3)
+    async def model_report_button(
         self,
         interaction: discord.Interaction,
         button: discord.ui.Button,
@@ -462,7 +462,7 @@ class AIUsageReportView(discord.ui.View):
             await safe_send_message(
                 self._interaction_scope,
                 interaction,
-                "Selecione uma plataforma antes de gerar este relatorio.",
+                "Selecione um provider/modelo antes de gerar este relatorio.",
                 ephemeral=True,
             )
             return

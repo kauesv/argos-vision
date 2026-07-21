@@ -21,7 +21,8 @@ from domain.models import (
     AIAnalysisActionConfig,
     AIAnalysisChannelConfig,
     AIAnalysisLogChannelConfig,
-    AIAnalysisPlatformConfig,
+    AIAnalysisProviderConfig,
+    AIAnalysisModelConfig,
     AIAnalysisRuleAction,
     AIAnalysisRuleConfig,
 )
@@ -166,7 +167,7 @@ class ChannelWatchModal(discord.ui.Modal, title="Configurar canal monitorado"):
         )
 
 
-class PlatformCreateModal(discord.ui.Modal, title="Cadastrar plataforma de IA"):
+class ProviderCreateModal(discord.ui.Modal, title="Cadastrar provider de IA"):
     provider = discord.ui.Label(
         text="Provider",
         component=discord.ui.Select(
@@ -179,18 +180,12 @@ class PlatformCreateModal(discord.ui.Modal, title="Cadastrar plataforma de IA"):
             max_values=1,
         ),
     )
-    model = discord.ui.TextInput(
-        label="Modelo",
-        min_length=1,
-        max_length=120,
-        placeholder="Ex.: gpt-4.1-mini",
-    )
     api_key = discord.ui.TextInput(
         label="API key",
         min_length=1,
         max_length=300,
         style=discord.TextStyle.paragraph,
-        placeholder="Cole a chave da plataforma",
+        placeholder="Cole a chave do provider",
     )
 
     def __init__(
@@ -221,23 +216,20 @@ class PlatformCreateModal(discord.ui.Modal, title="Cadastrar plataforma de IA"):
         if not await safe_defer(AI_ANALYSIS_SETTINGS_SCOPE, interaction, ephemeral=True, thinking=True):
             return
 
-        existing = await self.service.get_platform_config(self.guild_id, provider)
-        if existing is not None:
+        try:
+            provider_config = await self.service.upsert_provider_config(
+                guild_id=self.guild_id,
+                organization=provider,
+                api_key=str(self.api_key),
+            )
+        except ValueError as exc:
             await safe_followup_send(
                 AI_ANALYSIS_SETTINGS_SCOPE,
                 interaction,
-                "Este provider ja esta configurado. Use a opcao Atualizar para editar os dados.",
+                str(exc),
                 ephemeral=True,
             )
             return
-
-        config = await self.service.upsert_platform_config(
-            guild_id=self.guild_id,
-            organization=provider,
-            model=str(self.model),
-            api_key=str(self.api_key),
-            is_enabled=True,
-        )
 
         await self.settings_view.refresh_message()
         if self.panel_view is not None:
@@ -245,40 +237,179 @@ class PlatformCreateModal(discord.ui.Modal, title="Cadastrar plataforma de IA"):
         await safe_followup_send(
             AI_ANALYSIS_SETTINGS_SCOPE,
             interaction,
-            f"Plataforma `{config.organization}` salva com o modelo `{config.model}` e marcada como ativa.",
+            f"Provider `{provider_config.organization}` salvo.",
             ephemeral=True,
         )
 
 
-class PlatformConfigModal(discord.ui.Modal, title="Atualizar plataforma de IA"):
+class ProviderConfigModal(discord.ui.Modal, title="Atualizar provider de IA"):
+    api_key = discord.ui.TextInput(
+        label="API key",
+        min_length=1,
+        max_length=300,
+        style=discord.TextStyle.paragraph,
+        placeholder="Cole a nova chave do provider",
+    )
+
+    def __init__(
+        self,
+        *,
+        provider: AIAnalysisProviderConfig,
+        guild_id: int,
+        service: AIAnalysisConfigurationService,
+        settings_view: "AIAnalysisSettingsView",
+        author_id: int,
+        panel_view: ManagedView | None = None,
+    ) -> None:
+        super().__init__()
+        self.provider = provider
+        self.guild_id = guild_id
+        self.service = service
+        self.settings_view = settings_view
+        self.author_id = author_id
+        self.panel_view = panel_view
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        if interaction.user.id != self.author_id:
+            await interaction.response.send_message(
+                "Apenas quem executou o comando pode usar este modal.",
+                ephemeral=True,
+            )
+            return
+
+        if not await safe_defer(AI_ANALYSIS_SETTINGS_SCOPE, interaction, ephemeral=True, thinking=True):
+            return
+
+        try:
+            provider_config = await self.service.upsert_provider_config(
+                guild_id=self.guild_id,
+                organization=self.provider.organization,
+                api_key=str(self.api_key),
+            )
+        except ValueError as exc:
+            await safe_followup_send(
+                AI_ANALYSIS_SETTINGS_SCOPE,
+                interaction,
+                str(exc),
+                ephemeral=True,
+            )
+            return
+
+        await self.settings_view.refresh_message()
+        if self.panel_view is not None:
+            await self.panel_view._refresh_message()
+        await safe_followup_send(
+            AI_ANALYSIS_SETTINGS_SCOPE,
+            interaction,
+            f"Provider `{provider_config.organization}` atualizado.",
+            ephemeral=True,
+        )
+
+
+class ModelCreateModal(discord.ui.Modal, title="Cadastrar modelo de IA"):
     model = discord.ui.TextInput(
         label="Modelo",
         min_length=1,
         max_length=120,
         placeholder="Ex.: gpt-4.1-mini",
     )
-    api_key = discord.ui.TextInput(
-        label="API key",
-        required=False,
-        min_length=0,
-        max_length=300,
-        style=discord.TextStyle.paragraph,
-        placeholder="Deixe vazio para manter a chave atual",
+
+    def __init__(
+        self,
+        *,
+        providers: list[AIAnalysisProviderConfig],
+        guild_id: int,
+        service: AIAnalysisConfigurationService,
+        settings_view: "AIAnalysisSettingsView",
+        author_id: int,
+        panel_view: ManagedView | None = None,
+    ) -> None:
+        super().__init__()
+        self.providers = providers
+        self.guild_id = guild_id
+        self.service = service
+        self.settings_view = settings_view
+        self.author_id = author_id
+        self.panel_view = panel_view
+        self.provider = discord.ui.Label(
+            text="Provider",
+            component=discord.ui.Select(
+                placeholder="Selecione um provider",
+                options=[
+                    discord.SelectOption(
+                        label=_truncate_component_text(provider.organization),
+                        value=provider.organization,
+                    )
+                    for provider in providers[:25]
+                ],
+                min_values=1,
+                max_values=1,
+            ),
+        )
+        self.add_item(self.provider)
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        if interaction.user.id != self.author_id:
+            await interaction.response.send_message(
+                "Apenas quem executou o comando pode usar este modal.",
+                ephemeral=True,
+            )
+            return
+
+        provider = self.provider.component.values[0]
+        if not await safe_defer(AI_ANALYSIS_SETTINGS_SCOPE, interaction, ephemeral=True, thinking=True):
+            return
+
+        try:
+            model_config = await self.service.upsert_model_config(
+                guild_id=self.guild_id,
+                organization=provider,
+                model=str(self.model),
+                is_enabled=True,
+            )
+        except ValueError as exc:
+            await safe_followup_send(
+                AI_ANALYSIS_SETTINGS_SCOPE,
+                interaction,
+                str(exc),
+                ephemeral=True,
+            )
+            return
+
+        await self.settings_view.refresh_message()
+        if self.panel_view is not None:
+            await self.panel_view._refresh_message()
+        await safe_followup_send(
+            AI_ANALYSIS_SETTINGS_SCOPE,
+            interaction,
+            f"Modelo `{model_config.organization}/{model_config.model}` salvo e marcado como ativo.",
+            ephemeral=True,
+        )
+
+
+class ModelConfigModal(discord.ui.Modal, title="Atualizar modelo de IA"):
+    model = discord.ui.TextInput(
+        label="Modelo",
+        min_length=1,
+        max_length=120,
+        placeholder="Ex.: gpt-4.1-mini",
     )
 
     def __init__(
         self,
         *,
         provider: str,
+        model_id: int | None,
         guild_id: int,
         service: AIAnalysisConfigurationService,
         settings_view: "AIAnalysisSettingsView",
         author_id: int,
-        existing: AIAnalysisPlatformConfig | None = None,
+        existing: AIAnalysisModelConfig | None = None,
         panel_view: ManagedView | None = None,
     ) -> None:
         super().__init__()
         self.provider = provider
+        self.model_id = model_id
         self.guild_id = guild_id
         self.service = service
         self.settings_view = settings_view
@@ -298,26 +429,22 @@ class PlatformConfigModal(discord.ui.Modal, title="Atualizar plataforma de IA"):
         if not await safe_defer(AI_ANALYSIS_SETTINGS_SCOPE, interaction, ephemeral=True, thinking=True):
             return
 
-        api_key = str(self.api_key).strip()
-        if not api_key:
-            existing = await self.service.get_platform_config(self.guild_id, self.provider)
-            if existing is None:
-                await safe_followup_send(
-                    AI_ANALYSIS_SETTINGS_SCOPE,
-                    interaction,
-                    "Esta plataforma nao esta mais configurada. Cadastre novamente para salvar uma chave.",
-                    ephemeral=True,
-                )
-                return
-            api_key = existing.api_key
-
-        config = await self.service.upsert_platform_config(
-            guild_id=self.guild_id,
-            organization=self.provider,
-            model=str(self.model),
-            api_key=api_key,
-            is_enabled=True,
-        )
+        try:
+            config = await self.service.upsert_model_config(
+                guild_id=self.guild_id,
+                organization=self.provider,
+                model=str(self.model),
+                is_enabled=True,
+                model_id=self.model_id,
+            )
+        except ValueError as exc:
+            await safe_followup_send(
+                AI_ANALYSIS_SETTINGS_SCOPE,
+                interaction,
+                str(exc),
+                ephemeral=True,
+            )
+            return
 
         await self.settings_view.refresh_message()
         if self.panel_view is not None:
@@ -325,7 +452,7 @@ class PlatformConfigModal(discord.ui.Modal, title="Atualizar plataforma de IA"):
         await safe_followup_send(
             AI_ANALYSIS_SETTINGS_SCOPE,
             interaction,
-            f"Plataforma `{config.organization}` salva com o modelo `{config.model}` e marcada como ativa.",
+            f"Modelo `{config.organization}/{config.model}` salvo e marcado como ativo.",
             ephemeral=True,
         )
 
@@ -718,17 +845,36 @@ class ExistingLogConfigSelect(discord.ui.Select["LogRemoveView"]):
         )
 
 
-class ExistingPlatformSelect(discord.ui.Select["PlatformActionView"]):
+class ExistingProviderSelect(discord.ui.Select["ProviderActionView"]):
     def __init__(self, options: list[discord.SelectOption]) -> None:
         super().__init__(
-            placeholder="Selecione uma plataforma existente",
+            placeholder="Selecione um provider existente",
             options=options,
             min_values=1,
             max_values=1,
         )
 
     async def callback(self, interaction: discord.Interaction) -> None:
-        self.view.selected_platform_id = int(self.values[0])
+        self.view.selected_provider_id = int(self.values[0])
+        await safe_refresh_view(
+            self.view._interaction_scope,
+            interaction,
+            self.view,
+            embed=await self.view.build_embed(),
+        )
+
+
+class ExistingModelSelect(discord.ui.Select["ModelActionView"]):
+    def __init__(self, options: list[discord.SelectOption]) -> None:
+        super().__init__(
+            placeholder="Selecione um modelo existente",
+            options=options,
+            min_values=1,
+            max_values=1,
+        )
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        self.view.selected_model_id = int(self.values[0])
         await safe_refresh_view(
             self.view._interaction_scope,
             interaction,
@@ -1162,14 +1308,33 @@ def _build_log_options(configs: list[AIAnalysisLogChannelConfig]) -> list[discor
     ]
 
 
-def _build_platform_lines(configs: list[AIAnalysisPlatformConfig]) -> list[str]:
+def _build_provider_lines(configs: list[AIAnalysisProviderConfig]) -> list[str]:
+    return [
+        f"`{config.id}` {config.organization}"
+        for config in configs
+    ]
+
+
+def _build_provider_options(configs: list[AIAnalysisProviderConfig]) -> list[discord.SelectOption]:
+    return [
+        discord.SelectOption(
+            label=_truncate_component_text(config.organization),
+            value=str(config.id),
+            description=f"Provider {config.id}",
+        )
+        for config in configs[:25]
+        if config.id is not None
+    ]
+
+
+def _build_model_lines(configs: list[AIAnalysisModelConfig]) -> list[str]:
     return [
         f"`{config.id}` {config.organization}/{config.model} {'[ativa]' if config.is_enabled else '[inativa]'}"
         for config in configs
     ]
 
 
-def _build_platform_options(configs: list[AIAnalysisPlatformConfig]) -> list[discord.SelectOption]:
+def _build_model_options(configs: list[AIAnalysisModelConfig]) -> list[discord.SelectOption]:
     return [
         discord.SelectOption(
             label=_truncate_component_text(f"{config.organization} | {config.model}"),
@@ -1531,8 +1696,8 @@ class LogRemoveView(LogSubView):
         )
 
 
-class PlatformManagementView(ManagedView):
-    _interaction_scope = "ai_analysis.settings.platforms"
+class ProviderModelManagementView(ManagedView):
+    _interaction_scope = "ai_analysis.settings.providers"
 
     async def _replace_with(
         self,
@@ -1548,29 +1713,34 @@ class PlatformManagementView(ManagedView):
         )
 
     async def build_embed(self) -> discord.Embed:
-        configs = await self.service.list_platform_configs(self.guild_id)
-        lines = _build_platform_lines(configs)
+        providers = await self.service.list_provider_configs(self.guild_id)
+        models = await self.service.list_model_configs(self.guild_id)
         embed = discord.Embed(
-            title="Configurar plataformas de IA",
-            description="Escolha se deseja cadastrar uma nova plataforma ou atualizar uma existente.",
+            title="Configurar providers e modelos de IA",
+            description="Cadastre providers com chave de API e depois cadastre os modelos desses providers.",
             colour=discord.Colour.teal(),
         )
         embed.add_field(
-            name="Plataformas atuais",
-            value=_build_embed_field_value(lines, empty_message="Nenhuma plataforma configurada."),
+            name="Providers atuais",
+            value=_build_embed_field_value(_build_provider_lines(providers), empty_message="Nenhum provider configurado."),
+            inline=False,
+        )
+        embed.add_field(
+            name="Modelos atuais",
+            value=_build_embed_field_value(_build_model_lines(models), empty_message="Nenhum modelo configurado."),
             inline=False,
         )
         return embed
 
-    @discord.ui.button(label="Cadastrar", style=discord.ButtonStyle.success)
-    async def create_button(
+    @discord.ui.button(label="Cadastrar provider", style=discord.ButtonStyle.success)
+    async def create_provider_button(
         self,
         interaction: discord.Interaction,
         button: discord.ui.Button,
     ) -> None:
         await self._replace_with(
             interaction,
-            PlatformCreateView(
+            ProviderCreateView(
                 author_id=self.author_id,
                 service=self.service,
                 guild_id=self.guild_id,
@@ -1578,15 +1748,47 @@ class PlatformManagementView(ManagedView):
             ),
         )
 
-    @discord.ui.button(label="Atualizar", style=discord.ButtonStyle.primary)
-    async def update_button(
+    @discord.ui.button(label="Cadastrar modelo", style=discord.ButtonStyle.success)
+    async def create_model_button(
         self,
         interaction: discord.Interaction,
         button: discord.ui.Button,
     ) -> None:
         await self._replace_with(
             interaction,
-            PlatformUpdateView(
+            ModelCreateView(
+                author_id=self.author_id,
+                service=self.service,
+                guild_id=self.guild_id,
+                settings_view=self.settings_view,
+            ),
+        )
+
+    @discord.ui.button(label="Atualizar provider", style=discord.ButtonStyle.primary, row=1)
+    async def update_provider_button(
+        self,
+        interaction: discord.Interaction,
+        button: discord.ui.Button,
+    ) -> None:
+        await self._replace_with(
+            interaction,
+            ProviderUpdateView(
+                author_id=self.author_id,
+                service=self.service,
+                guild_id=self.guild_id,
+                settings_view=self.settings_view,
+            ),
+        )
+
+    @discord.ui.button(label="Atualizar modelo", style=discord.ButtonStyle.primary, row=1)
+    async def update_model_button(
+        self,
+        interaction: discord.Interaction,
+        button: discord.ui.Button,
+    ) -> None:
+        await self._replace_with(
+            interaction,
+            ModelUpdateView(
                 author_id=self.author_id,
                 service=self.service,
                 guild_id=self.guild_id,
@@ -1595,12 +1797,12 @@ class PlatformManagementView(ManagedView):
         )
 
 
-class PlatformSubView(SectionSubView):
-    _interaction_scope = "ai_analysis.settings.platforms"
-    parent_view_cls = PlatformManagementView
+class ProviderModelSubView(SectionSubView):
+    _interaction_scope = "ai_analysis.settings.providers"
+    parent_view_cls = ProviderModelManagementView
 
 
-class PlatformCreateView(PlatformSubView):
+class ProviderCreateView(ProviderModelSubView):
     def __init__(
         self,
         *,
@@ -1617,28 +1819,27 @@ class PlatformCreateView(PlatformSubView):
         )
 
     async def build_embed(self) -> discord.Embed:
-        configs = await self.service.list_platform_configs(self.guild_id)
-        lines = _build_platform_lines(configs)
+        providers = await self.service.list_provider_configs(self.guild_id)
         embed = discord.Embed(
-            title="Cadastrar plataforma de IA",
-            description="Abra o formulario para selecionar provider, modelo e chave da nova plataforma.",
+            title="Cadastrar provider de IA",
+            description="Abra o formulario para selecionar o provider e salvar a chave de API.",
             colour=discord.Colour.green(),
         )
         embed.add_field(
-            name="Plataformas atuais",
-            value=_build_embed_field_value(lines, empty_message="Nenhuma plataforma configurada."),
+            name="Providers atuais",
+            value=_build_embed_field_value(_build_provider_lines(providers), empty_message="Nenhum provider configurado."),
             inline=False,
         )
         return embed
 
-    @discord.ui.button(label="Cadastrar plataforma", style=discord.ButtonStyle.success, row=1)
-    async def create_platform_button(
+    @discord.ui.button(label="Cadastrar provider", style=discord.ButtonStyle.success, row=1)
+    async def create_provider_button(
         self,
         interaction: discord.Interaction,
         button: discord.ui.Button,
     ) -> None:
         await interaction.response.send_modal(
-            PlatformCreateModal(
+            ProviderCreateModal(
                 guild_id=self.guild_id,
                 service=self.service,
                 settings_view=self.settings_view,
@@ -1648,7 +1849,7 @@ class PlatformCreateView(PlatformSubView):
         )
 
 
-class PlatformActionView(PlatformSubView):
+class ModelCreateView(ProviderModelSubView):
     def __init__(
         self,
         *,
@@ -1663,78 +1864,226 @@ class PlatformActionView(PlatformSubView):
             guild_id=guild_id,
             settings_view=settings_view,
         )
-        self.selected_platform_id: int | None = None
-        self.existing_platform_select: ExistingPlatformSelect | None = None
-        self._hydrate_existing_platform_select([])
 
-    def _hydrate_existing_platform_select(self, configs: list[AIAnalysisPlatformConfig]) -> None:
-        if self.existing_platform_select is not None:
-            self.remove_item(self.existing_platform_select)
-            self.existing_platform_select = None
-
-        if not configs:
-            return
-
-        self.existing_platform_select = ExistingPlatformSelect(_build_platform_options(configs))
-        self.add_item(self.existing_platform_select)
-
-    async def _selected_platform(self) -> AIAnalysisPlatformConfig | None:
-        if self.selected_platform_id is None:
-            return None
-        return await self.service.get_platform_config_by_id(self.guild_id, self.selected_platform_id)
-
-
-class PlatformUpdateView(PlatformActionView):
     async def build_embed(self) -> discord.Embed:
-        configs = await self.service.list_platform_configs(self.guild_id)
-        self._hydrate_existing_platform_select(configs)
-        lines = _build_platform_lines(configs)
-        selected = await self._selected_platform()
-        selected_value = (
-            f"`{selected.id}` {selected.organization}/{selected.model} "
-            f"{'[ativa]' if selected.is_enabled else '[inativa]'}"
-            if selected is not None
-            else "Nenhuma plataforma selecionada."
-        )
-        if selected is not None:
-            self.toggle_platform_button.label = "Desativar" if selected.is_enabled else "Ativar"
-            self.toggle_platform_button.style = (
-                discord.ButtonStyle.danger if selected.is_enabled else discord.ButtonStyle.success
-            )
-        else:
-            self.toggle_platform_button.label = "Ativar/Desativar"
-            self.toggle_platform_button.style = discord.ButtonStyle.secondary
-
+        providers = await self.service.list_provider_configs(self.guild_id)
+        models = await self.service.list_model_configs(self.guild_id)
         embed = discord.Embed(
-            title="Atualizar plataforma de IA",
-            description="Selecione uma plataforma existente para editar dados ou alterar o status.",
-            colour=discord.Colour.teal(),
+            title="Cadastrar modelo de IA",
+            description="Cadastre um modelo em um provider ja configurado. O novo modelo sera marcado como ativo.",
+            colour=discord.Colour.green(),
         )
-        embed.add_field(name="Selecionada", value=selected_value, inline=False)
         embed.add_field(
-            name="Plataformas atuais",
-            value=_build_embed_field_value(lines, empty_message="Nenhuma plataforma configurada."),
+            name="Providers atuais",
+            value=_build_embed_field_value(_build_provider_lines(providers), empty_message="Nenhum provider configurado."),
+            inline=False,
+        )
+        embed.add_field(
+            name="Modelos atuais",
+            value=_build_embed_field_value(_build_model_lines(models), empty_message="Nenhum modelo configurado."),
             inline=False,
         )
         return embed
 
-    @discord.ui.button(label="Editar dados", style=discord.ButtonStyle.primary, row=1)
-    async def edit_platform_button(
+    @discord.ui.button(label="Cadastrar modelo", style=discord.ButtonStyle.success, row=1)
+    async def create_model_button(
         self,
         interaction: discord.Interaction,
         button: discord.ui.Button,
     ) -> None:
-        existing = await self._selected_platform()
-        if existing is None:
+        providers = await self.service.list_provider_configs(self.guild_id)
+        if not providers:
             await interaction.response.send_message(
-                "Selecione uma plataforma existente antes de editar.",
+                "Cadastre um provider antes de cadastrar modelos.",
                 ephemeral=True,
             )
             return
 
         await interaction.response.send_modal(
-            PlatformConfigModal(
+            ModelCreateModal(
+                providers=providers,
+                guild_id=self.guild_id,
+                service=self.service,
+                settings_view=self.settings_view,
+                author_id=self.author_id,
+                panel_view=self,
+            )
+        )
+
+
+class ProviderActionView(ProviderModelSubView):
+    def __init__(
+        self,
+        *,
+        author_id: int,
+        service: AIAnalysisConfigurationService,
+        guild_id: int,
+        settings_view: "AIAnalysisSettingsView",
+    ) -> None:
+        super().__init__(
+            author_id=author_id,
+            service=service,
+            guild_id=guild_id,
+            settings_view=settings_view,
+        )
+        self.selected_provider_id: int | None = None
+        self.existing_provider_select: ExistingProviderSelect | None = None
+        self._hydrate_existing_provider_select([])
+
+    def _hydrate_existing_provider_select(self, configs: list[AIAnalysisProviderConfig]) -> None:
+        if self.existing_provider_select is not None:
+            self.remove_item(self.existing_provider_select)
+            self.existing_provider_select = None
+
+        if not configs:
+            return
+
+        self.existing_provider_select = ExistingProviderSelect(_build_provider_options(configs))
+        self.add_item(self.existing_provider_select)
+
+    async def _selected_provider(self) -> AIAnalysisProviderConfig | None:
+        if self.selected_provider_id is None:
+            return None
+        return await self.service.get_provider_config_by_id(self.guild_id, self.selected_provider_id)
+
+
+class ProviderUpdateView(ProviderActionView):
+    async def build_embed(self) -> discord.Embed:
+        providers = await self.service.list_provider_configs(self.guild_id)
+        self._hydrate_existing_provider_select(providers)
+        selected = await self._selected_provider()
+        selected_value = (
+            f"`{selected.id}` {selected.organization}"
+            if selected is not None
+            else "Nenhum provider selecionado."
+        )
+        embed = discord.Embed(
+            title="Atualizar provider de IA",
+            description="Selecione um provider existente para atualizar a chave de API.",
+            colour=discord.Colour.teal(),
+        )
+        embed.add_field(name="Selecionado", value=selected_value, inline=False)
+        embed.add_field(
+            name="Providers atuais",
+            value=_build_embed_field_value(_build_provider_lines(providers), empty_message="Nenhum provider configurado."),
+            inline=False,
+        )
+        return embed
+
+    @discord.ui.button(label="Editar chave", style=discord.ButtonStyle.primary, row=1)
+    async def edit_provider_button(
+        self,
+        interaction: discord.Interaction,
+        button: discord.ui.Button,
+    ) -> None:
+        existing = await self._selected_provider()
+        if existing is None:
+            await interaction.response.send_message(
+                "Selecione um provider existente antes de editar.",
+                ephemeral=True,
+            )
+            return
+
+        await interaction.response.send_modal(
+            ProviderConfigModal(
+                provider=existing,
+                guild_id=self.guild_id,
+                service=self.service,
+                settings_view=self.settings_view,
+                author_id=self.author_id,
+                panel_view=self,
+            )
+        )
+
+
+class ModelActionView(ProviderModelSubView):
+    def __init__(
+        self,
+        *,
+        author_id: int,
+        service: AIAnalysisConfigurationService,
+        guild_id: int,
+        settings_view: "AIAnalysisSettingsView",
+    ) -> None:
+        super().__init__(
+            author_id=author_id,
+            service=service,
+            guild_id=guild_id,
+            settings_view=settings_view,
+        )
+        self.selected_model_id: int | None = None
+        self.existing_model_select: ExistingModelSelect | None = None
+        self._hydrate_existing_model_select([])
+
+    def _hydrate_existing_model_select(self, configs: list[AIAnalysisModelConfig]) -> None:
+        if self.existing_model_select is not None:
+            self.remove_item(self.existing_model_select)
+            self.existing_model_select = None
+
+        if not configs:
+            return
+
+        self.existing_model_select = ExistingModelSelect(_build_model_options(configs))
+        self.add_item(self.existing_model_select)
+
+    async def _selected_model(self) -> AIAnalysisModelConfig | None:
+        if self.selected_model_id is None:
+            return None
+        return await self.service.get_model_config_by_id(self.guild_id, self.selected_model_id)
+
+
+class ModelUpdateView(ModelActionView):
+    async def build_embed(self) -> discord.Embed:
+        configs = await self.service.list_model_configs(self.guild_id)
+        self._hydrate_existing_model_select(configs)
+        lines = _build_model_lines(configs)
+        selected = await self._selected_model()
+        selected_value = (
+            f"`{selected.id}` {selected.organization}/{selected.model} "
+            f"{'[ativa]' if selected.is_enabled else '[inativa]'}"
+            if selected is not None
+            else "Nenhum modelo selecionado."
+        )
+        if selected is not None:
+            self.toggle_model_button.label = "Desativar" if selected.is_enabled else "Ativar"
+            self.toggle_model_button.style = (
+                discord.ButtonStyle.danger if selected.is_enabled else discord.ButtonStyle.success
+            )
+        else:
+            self.toggle_model_button.label = "Ativar/Desativar"
+            self.toggle_model_button.style = discord.ButtonStyle.secondary
+
+        embed = discord.Embed(
+            title="Atualizar modelo de IA",
+            description="Selecione um modelo existente para editar dados ou alterar o status.",
+            colour=discord.Colour.teal(),
+        )
+        embed.add_field(name="Selecionada", value=selected_value, inline=False)
+        embed.add_field(
+            name="Modelos atuais",
+            value=_build_embed_field_value(lines, empty_message="Nenhum modelo configurado."),
+            inline=False,
+        )
+        return embed
+
+    @discord.ui.button(label="Editar modelo", style=discord.ButtonStyle.primary, row=1)
+    async def edit_model_button(
+        self,
+        interaction: discord.Interaction,
+        button: discord.ui.Button,
+    ) -> None:
+        existing = await self._selected_model()
+        if existing is None:
+            await interaction.response.send_message(
+                "Selecione um modelo existente antes de editar.",
+                ephemeral=True,
+            )
+            return
+
+        await interaction.response.send_modal(
+            ModelConfigModal(
                 provider=existing.organization,
+                model_id=existing.id,
                 guild_id=self.guild_id,
                 service=self.service,
                 settings_view=self.settings_view,
@@ -1745,20 +2094,20 @@ class PlatformUpdateView(PlatformActionView):
         )
 
     @discord.ui.button(label="Ativar/Desativar", style=discord.ButtonStyle.secondary, row=1)
-    async def toggle_platform_button(
+    async def toggle_model_button(
         self,
         interaction: discord.Interaction,
         button: discord.ui.Button,
     ) -> None:
-        existing = await self._selected_platform()
+        existing = await self._selected_model()
         if existing is None:
             await interaction.response.send_message(
-                "Selecione uma plataforma existente antes de alterar o status.",
+                "Selecione um modelo existente antes de alterar o status.",
                 ephemeral=True,
             )
             return
 
-        guard, updated = await self.service.set_platform_enabled_checked(
+        guard, updated = await self.service.set_model_enabled_checked(
             self.guild_id,
             existing.id,
             is_enabled=not existing.is_enabled,
@@ -1768,7 +2117,7 @@ class PlatformUpdateView(PlatformActionView):
             return
         if updated is None:
             await interaction.response.send_message(
-                "Nao foi possivel atualizar a plataforma selecionada.",
+                "Nao foi possivel atualizar o modelo selecionado.",
                 ephemeral=True,
             )
             return
@@ -1784,7 +2133,7 @@ class PlatformUpdateView(PlatformActionView):
         await safe_followup_send(
             self._interaction_scope,
             interaction,
-            f"Plataforma `{updated.organization}` agora esta {'ativa' if updated.is_enabled else 'inativa'}.",
+            f"Modelo `{updated.organization}/{updated.model}` agora esta {'ativo' if updated.is_enabled else 'inativo'}.",
             ephemeral=True,
         )
 
@@ -2749,8 +3098,8 @@ class AIAnalysisSettingsView(discord.ui.View):
             inline=False,
         )
         embed.add_field(
-            name="Plataformas",
-            value=_build_embed_field_value(snapshot.platforms, empty_message="Nenhuma plataforma configurada."),
+            name="Modelos",
+            value=_build_embed_field_value(snapshot.models, empty_message="Nenhum modelo configurado."),
             inline=False,
         )
         embed.add_field(
@@ -2843,13 +3192,13 @@ class AIAnalysisSettingsView(discord.ui.View):
         )
         await view._send_panel(interaction, embed=await view.build_embed())
 
-    @discord.ui.button(label="Configurar plataforma", style=discord.ButtonStyle.secondary, row=2)
-    async def platform_guide_button(
+    @discord.ui.button(label="Configurar IA", style=discord.ButtonStyle.secondary, row=2)
+    async def provider_model_guide_button(
         self,
         interaction: discord.Interaction,
         button: discord.ui.Button,
     ) -> None:
-        view = PlatformManagementView(
+        view = ProviderModelManagementView(
             author_id=self.author_id,
             service=self.service,
             guild_id=self.guild_id,

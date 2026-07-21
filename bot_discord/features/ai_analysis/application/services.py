@@ -10,7 +10,8 @@ from domain.models import (
     AIAnalysisActionConfig,
     AIAnalysisChannelConfig,
     AIAnalysisLogChannelConfig,
-    AIAnalysisPlatformConfig,
+    AIAnalysisProviderConfig,
+    AIAnalysisModelConfig,
     AIAnalysisRuleAction,
     AIAnalysisRuleActionConfig,
     AIAnalysisRuleConfig,
@@ -27,8 +28,8 @@ class AIAnalysisSetupService:
     async def get_status(self, guild_id: int) -> AIAnalysisSetupStatus:
         guild = await self.repository.guilds.get_guild(guild_id)
         channel_configs = await self.repository.channels.list_channel_configs(guild_id)
-        platform_configs = await self.repository.platforms.list_platform_configs(guild_id)
-        enabled_platform = await self.repository.platforms.get_enabled_platform_config(guild_id)
+        model_configs = await self.repository.providers.list_model_configs(guild_id)
+        enabled_model = await self.repository.providers.get_enabled_model_config(guild_id)
         rules = await self.repository.rules.list_rules(guild_id)
 
         return AIAnalysisSetupStatus(
@@ -36,8 +37,8 @@ class AIAnalysisSetupService:
             guild_enabled=guild.is_enabled if guild is not None else False,
             ai_analysis_enabled=guild.ai_analysis_enabled if guild is not None else False,
             watched_channels_count=len(channel_configs),
-            platforms_count=len(platform_configs),
-            enabled_platforms_count=1 if enabled_platform is not None else 0,
+            models_count=len(model_configs),
+            enabled_models_count=1 if enabled_model is not None else 0,
             rules_count=len(rules),
         )
 
@@ -75,21 +76,21 @@ class AIAnalysisSetupService:
             )
         return SetupMutationGuard(allowed=True)
 
-    async def can_disable_platform(self, guild_id: int, platform_id: int) -> SetupMutationGuard:
+    async def can_disable_model(self, guild_id: int, model_id: int) -> SetupMutationGuard:
         status = await self.get_status(guild_id)
         if not status.is_service_active:
             return SetupMutationGuard(allowed=True)
 
-        enabled_platform = await self.repository.platforms.get_enabled_platform_config(guild_id)
-        if enabled_platform is not None and enabled_platform.id == platform_id:
-            platform_configs = await self.repository.platforms.list_platform_configs(guild_id)
-            enabled_platforms = [config for config in platform_configs if config.is_enabled]
-            if len(enabled_platforms) <= 1:
+        enabled_model = await self.repository.providers.get_enabled_model_config(guild_id)
+        if enabled_model is not None and enabled_model.id == model_id:
+            model_configs = await self.repository.providers.list_model_configs(guild_id)
+            enabled_models = [config for config in model_configs if config.is_enabled]
+            if len(enabled_models) <= 1:
                 return SetupMutationGuard(
                     allowed=False,
                     message=(
-                        "Nao e permitido desativar a ultima plataforma ativa."
-                        "Ative outra plataforma antes para nao interromper a analise ou desative o serviço no /ai_analysis settings"
+                        "Nao e permitido desativar o ultimo modelo ativo."
+                        "Ative outro modelo antes para nao interromper a analise ou desative o servico no /ai_analysis settings"
                     ),
                 )
         return SetupMutationGuard(allowed=True)
@@ -270,35 +271,105 @@ class AIAnalysisConfigurationService:
     ) -> None:
         await self.repository.audits.soft_delete_log_channel_config(guild_id, channel_id, log_type)
 
-    async def list_platform_configs(self, guild_id: int) -> list[AIAnalysisPlatformConfig]:
-        return await self.repository.platforms.list_platform_configs(guild_id)
+    async def list_model_configs(self, guild_id: int) -> list[AIAnalysisModelConfig]:
+        return await self.repository.providers.list_model_configs(guild_id)
 
-    async def get_platform_config(
+    async def list_provider_configs(self, guild_id: int) -> list[AIAnalysisProviderConfig]:
+        return await self.repository.providers.list_provider_configs(guild_id)
+
+    async def get_provider_config_by_id(
+        self,
+        guild_id: int,
+        provider_id: int,
+    ) -> AIAnalysisProviderConfig | None:
+        return await self.repository.providers.get_provider_config_by_id(guild_id, provider_id)
+
+    async def upsert_provider_config(
+        self,
+        *,
+        guild_id: int,
+        organization: str,
+        api_key: str,
+    ) -> AIAnalysisProviderConfig:
+        organization = organization.strip()
+        api_key = api_key.strip()
+        if not organization:
+            raise ValueError("O provider nao pode ser vazio.")
+        if not api_key:
+            raise ValueError("A API key do provider nao pode ser vazia.")
+
+        return await self.repository.providers.upsert_provider_config(
+            AIAnalysisProviderConfig(
+                guild_id=guild_id,
+                organization=organization,
+                api_key=api_key,
+            )
+        )
+
+    async def get_model_config(
         self,
         guild_id: int,
         organization: str,
-    ) -> AIAnalysisPlatformConfig | None:
-        return await self.repository.platforms.get_platform_config(guild_id, organization)
+        model: str,
+    ) -> AIAnalysisModelConfig | None:
+        return await self.repository.providers.get_model_config(guild_id, organization, model)
 
-    async def get_platform_config_by_id(
+    async def get_model_config_by_id(
         self,
         guild_id: int,
-        platform_id: int,
-    ) -> AIAnalysisPlatformConfig | None:
-        return await self.repository.platforms.get_platform_config_by_id(guild_id, platform_id)
+        model_id: int,
+    ) -> AIAnalysisModelConfig | None:
+        return await self.repository.providers.get_model_config_by_id(guild_id, model_id)
 
-    async def upsert_platform_config(
+    async def upsert_model_config_with_provider_key(
         self,
         *,
         guild_id: int,
         organization: str,
         model: str,
-        api_key: str,
+        api_key: str | None,
         is_enabled: bool = True,
         config_id: int | None = None,
-    ) -> AIAnalysisPlatformConfig:
-        return await self.repository.platforms.upsert_platform_config(
-            AIAnalysisPlatformConfig(
+    ) -> AIAnalysisModelConfig:
+        organization = organization.strip()
+        model = model.strip()
+        api_key = api_key.strip() if api_key else ""
+
+        if not organization:
+            raise ValueError("O provider nao pode ser vazio.")
+        if not model:
+            raise ValueError("O modelo nao pode ser vazio.")
+
+        existing = await self.repository.providers.get_model_config(
+            guild_id,
+            organization,
+            model,
+        )
+        if existing is not None and existing.id != config_id:
+            raise ValueError("Ja existe esse modelo configurado para este provider.")
+
+        if not api_key:
+            if config_id is not None:
+                current_config = await self.repository.providers.get_model_config_by_id(
+                    guild_id,
+                    config_id,
+                )
+                if current_config is not None:
+                    api_key = current_config.api_key
+
+            if not api_key:
+                provider_api_key = await self.repository.providers.get_provider_config_api_key(
+                    guild_id,
+                    organization,
+                )
+                if provider_api_key is not None:
+                    api_key = provider_api_key
+
+        if not api_key:
+            raise ValueError("API key obrigatoria para o primeiro modelo deste provider.")
+
+        return await self.repository.providers.upsert_model_config(
+            AIAnalysisModelConfig(
                 id=config_id,
                 guild_id=guild_id,
                 organization=organization,
@@ -308,34 +379,39 @@ class AIAnalysisConfigurationService:
             )
         )
 
-    async def set_platform_enabled_by_id(
+    async def upsert_model_config(
         self,
-        guild_id: int,
-        platform_id: int,
         *,
-        is_enabled: bool,
-    ) -> AIAnalysisPlatformConfig | None:
-        return await self.repository.platforms.set_platform_enabled_by_id(
-            guild_id,
-            platform_id,
+        guild_id: int,
+        organization: str,
+        model: str,
+        is_enabled: bool = True,
+        model_id: int | None = None,
+    ) -> AIAnalysisModelConfig:
+        return await self.upsert_model_config_with_provider_key(
+            guild_id=guild_id,
+            organization=organization,
+            model=model,
+            api_key=None,
             is_enabled=is_enabled,
+            config_id=model_id,
         )
 
-    async def set_platform_enabled_checked(
+    async def set_model_enabled_checked(
         self,
         guild_id: int,
-        platform_id: int,
+        model_id: int,
         *,
         is_enabled: bool,
-    ) -> tuple[SetupMutationGuard, AIAnalysisPlatformConfig | None]:
+    ) -> tuple[SetupMutationGuard, AIAnalysisModelConfig | None]:
         if not is_enabled:
-            guard = await self.setup_service.can_disable_platform(guild_id, platform_id)
+            guard = await self.setup_service.can_disable_model(guild_id, model_id)
             if not guard.allowed:
                 return guard, None
 
-        updated = await self.set_platform_enabled_by_id(
+        updated = await self.repository.providers.set_model_enabled_by_id(
             guild_id,
-            platform_id,
+            model_id,
             is_enabled=is_enabled,
         )
         return SetupMutationGuard(allowed=True), updated
@@ -627,7 +703,7 @@ class AIAnalysisConfigurationService:
         guild = await self.repository.guilds.get_guild(guild_id)
         channel_configs = await self.list_channel_configs(guild_id)
         log_configs = await self.list_log_channel_configs(guild_id)
-        platform_configs = await self.list_platform_configs(guild_id)
+        model_configs = await self.list_model_configs(guild_id)
         rules = await self.list_rules(guild_id)
         actions = await self.list_actions(guild_id)
         setup_status = await self.get_setup_status(guild_id)
@@ -641,11 +717,11 @@ class AIAnalysisConfigurationService:
         log_channels = _truncate_list(
             [f"<#{config.channel_id}> ({config.log_type})" for config in log_configs]
         )
-        platforms = _truncate_list(
+        models = _truncate_list(
             [
                 f"`{config.id}` {config.organization}/{config.model}"
                 f"{' [ativa]' if config.is_enabled else ''}"
-                for config in platform_configs
+                for config in model_configs
             ]
         )
         rules_preview = _truncate_list(
@@ -664,7 +740,7 @@ class AIAnalysisConfigurationService:
         next_steps = setup_status.missing_steps or ["Nenhuma pendencia obrigatoria."]
         checklist_lines = [
             f"[{'x' if setup_status.has_watched_channel else ' '}] Canal monitorado",
-            f"[{'x' if setup_status.has_enabled_platform else ' '}] Plataforma ativa",
+            f"[{'x' if setup_status.has_enabled_model else ' '}] Modelo ativo",
             f"[{'x' if setup_status.has_rules else ' '}] Regra cadastrada",
         ]
 
@@ -675,13 +751,13 @@ class AIAnalysisConfigurationService:
             checklist_lines=checklist_lines,
             watched_channels=watched_channels,
             log_channels=log_channels,
-            platforms=platforms,
+            models=models,
             rules=[*rules_preview, *([f"Acoes: {', '.join(actions_preview)}"] if actions_preview else [])],
             setup_summary=(
                 f"Obrigatorio concluido: {setup_status.progress_label} | "
                 f"canais={setup_status.watched_channels_count} | "
-                f"plataformas={setup_status.platforms_count} "
-                f"(ativas={setup_status.enabled_platforms_count}) | "
+                f"modelos={setup_status.models_count} "
+                f"(ativos={setup_status.enabled_models_count}) | "
                 f"regras={setup_status.rules_count}"
             ),
             status_label="Pronto" if setup_status.is_ready else "Pendente",

@@ -13,8 +13,8 @@ class AIAnalysisSetupStatus:
     guild_enabled: bool
     ai_analysis_enabled: bool
     watched_channels_count: int
-    platforms_count: int
-    enabled_platforms_count: int
+    models_count: int
+    enabled_models_count: int
     rules_count: int
 
     @property
@@ -22,8 +22,8 @@ class AIAnalysisSetupStatus:
         return self.watched_channels_count > 0
 
     @property
-    def has_enabled_platform(self) -> bool:
-        return self.enabled_platforms_count > 0
+    def has_enabled_model(self) -> bool:
+        return self.enabled_models_count > 0
 
     @property
     def has_rules(self) -> bool:
@@ -34,7 +34,7 @@ class AIAnalysisSetupStatus:
         return sum(
             (
                 self.has_watched_channel,
-                self.has_enabled_platform,
+                self.has_enabled_model,
                 self.has_rules,
             )
         )
@@ -66,8 +66,8 @@ class AIAnalysisSetupStatus:
             return steps
         if not self.has_watched_channel:
             steps.append("Definir ao menos um canal monitorado")
-        if not self.has_enabled_platform:
-            steps.append("Ativar uma plataforma de IA")
+        if not self.has_enabled_model:
+            steps.append("Ativar um modelo de IA")
         if not self.has_rules:
             steps.append("Criar ao menos uma regra")
         return steps
@@ -85,7 +85,7 @@ class AIAnalysisSettingsSnapshot:
     checklist_lines: list[str]
     watched_channels: list[str]
     log_channels: list[str]
-    platforms: list[str]
+    models: list[str]
     rules: list[str]
     setup_summary: str
     status_label: str

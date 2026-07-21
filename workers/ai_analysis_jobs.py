@@ -31,14 +31,14 @@ async def _process_ai_analysis_batch(batch_id: int, payload: dict[str, Any]) -> 
             if not rules:
                 raise ValueError(f"Nenhuma regra de IA configurada para guild={batch.guild_id}.")
 
-            # Obtem o provider
-            platform_config = await repository.platforms.get_enabled_platform_config(batch.guild_id)
-            if platform_config is None:
+            # Obtem o modelo ativo com os dados do provider.
+            model_config = await repository.providers.get_enabled_model_config(batch.guild_id)
+            if model_config is None:
                 raise ValueError(
-                    f"Nenhuma plataforma de IA ativa configurada para guild={batch.guild_id}."
+                    f"Nenhum modelo de IA ativo configurado para guild={batch.guild_id}."
                 )
 
-            ai_analysis_service = AIAnalysisService(platform_config=platform_config)
+            ai_analysis_service = AIAnalysisService(model_config=model_config)
             result = await ai_analysis_service.ainvoke(payload_with_batch, rules)
 
             print(

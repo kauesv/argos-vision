@@ -41,9 +41,9 @@ class AiAnalysisAdminGroup(BaseAdminGroup):
             "log_channel_add",
             "log_channels_list",
             "log_channel_remove",
-            "platform_add",
-            "platforms_list",
-            "platform_status_update",
+            "model_add",
+            "models_list",
+            "model_status_update",
             "rule_add",
             "rules_list",
             "rule_remove",
@@ -246,50 +246,54 @@ class AiAnalysisAdminGroup(BaseAdminGroup):
         )
 
     @app_commands.command(
-        name="platform_add",
-        description="Configure a plataforma de IA utilizada para a analise.",
+        name="model_add",
+        description="Configure um modelo de IA em um provider ja cadastrado.",
     )
     @app_commands.choices(organization=AI_PROVIDER_CHOICES)
-    async def platform_add(
+    async def model_add(
         self,
         interaction: discord.Interaction,
         organization: app_commands.Choice[str],
         model: app_commands.Range[str, 1, 120],
-        api_key: app_commands.Range[str, 1, 300],
+        api_key: app_commands.Range[str, 1, 300] | None = None,
     ) -> None:
         if not await self._defer_ephemeral(interaction):
             return
         await self._ensure_guild(interaction)
 
-        config = await self.service.upsert_platform_config(
-            guild_id=interaction.guild_id,
-            organization=organization.value,
-            model=model,
-            api_key=api_key,
-            is_enabled=True,
-        )
+        try:
+            config = await self.service.upsert_model_config_with_provider_key(
+                guild_id=interaction.guild_id,
+                organization=organization.value,
+                model=model,
+                api_key=api_key,
+                is_enabled=True,
+            )
+        except ValueError as exc:
+            await interaction.followup.send(str(exc), ephemeral=True)
+            return
 
         await interaction.followup.send(
             (
-                f"Platform `{config.organization}` configured with model `{config.model}` and set as active. "
+                f"Modelo `{config.organization}/{config.model}` configurado e marcado como ativo. "
                 f"{await self._build_setup_progress_message(interaction.guild_id)}"
             ),
             ephemeral=True,
         )
 
     @app_commands.command(
-        name="platforms_list",
-        description="Lista as plataformas de IA configuradas neste servidor",
+        name="models_list",
+        description="Lista os modelos de IA configurados neste servidor",
     )
-    async def platforms_list(self, interaction: discord.Interaction) -> None:
+    async def models_list(self, interaction: discord.Interaction) -> None:
         if not await self._defer_ephemeral(interaction):
             return
         await self._ensure_guild(interaction)
 
-        platform_configs = await self.service.list_platform_configs(interaction.guild_id)
-        if not platform_configs:
+        model_configs = await self.service.list_model_configs(interaction.guild_id)
+        if not model_configs:
             await interaction.followup.send(
-                "Nenhuma plataforma de IA esta configurada neste servidor.",
+                "Nenhum modelo de IA esta configurado neste servidor.",
                 ephemeral=True,
             )
             return
@@ -299,54 +303,54 @@ class AiAnalysisAdminGroup(BaseAdminGroup):
                 f"{config.id} - `{config.organization}` | model `{config.model}` | "
                 f"{'ativa' if config.is_enabled else 'inativa'}"
             )
-            for config in platform_configs
+            for config in model_configs
         ]
         view = PaginatedEmbedView(
             author_id=interaction.user.id,
             pages=paginate_lines(
-                title="Plataformas configuradas",
+                title="Modelos configurados",
                 lines=lines,
-                empty_message="Nenhuma plataforma configurada.",
+                empty_message="Nenhum modelo configurado.",
             ),
         )
         await view.send(interaction, ephemeral=True)
 
     @app_commands.command(
-        name="platform_status_update",
-        description="Ativa ou desativa uma plataforma de IA ja configurada.",
+        name="model_status_update",
+        description="Ativa ou desativa um modelo de IA ja configurado.",
     )
-    async def platform_status_update(
+    async def model_status_update(
         self,
         interaction: discord.Interaction,
-        platform_id: app_commands.Range[int, 1, 999999999],
+        model_id: app_commands.Range[int, 1, 999999999],
         is_enabled: bool,
     ) -> None:
         if not await self._defer_ephemeral(interaction):
             return
         await self._ensure_guild(interaction)
 
-        existing = await self.service.get_platform_config_by_id(
+        existing = await self.service.get_model_config_by_id(
             interaction.guild_id,
-            platform_id,
+            model_id,
         )
         if existing is None:
-            platform_configs = await self.service.list_platform_configs(interaction.guild_id)
-            if not platform_configs:
-                message = "Nenhuma plataforma de IA esta configurada neste servidor."
+            model_configs = await self.service.list_model_configs(interaction.guild_id)
+            if not model_configs:
+                message = "Nenhum modelo de IA esta configurado neste servidor."
             else:
-                configured_platforms = ", ".join(
-                    f"{item.id}:{item.organization}/{item.model}" for item in platform_configs
+                configured_models = ", ".join(
+                    f"{item.id}:{item.organization}/{item.model}" for item in model_configs
                 )
                 message = (
-                    f"A plataforma `{platform_id}` nao esta configurada neste servidor. "
-                    f"Plataformas atuais: {configured_platforms}."
+                    f"O modelo `{model_id}` nao esta configurado neste servidor. "
+                    f"Modelos atuais: {configured_models}."
                 )
             await interaction.followup.send(message, ephemeral=True)
             return
 
-        guard, updated = await self.service.set_platform_enabled_checked(
+        guard, updated = await self.service.set_model_enabled_checked(
             interaction.guild_id,
-            platform_id,
+            model_id,
             is_enabled=is_enabled,
         )
         if not guard.allowed:
@@ -354,12 +358,12 @@ class AiAnalysisAdminGroup(BaseAdminGroup):
             return
         if updated is None:
             raise LookupError(
-                f"Platform config {interaction.guild_id}/{platform_id} nao foi encontrada apos atualizacao."
+                f"Model config {interaction.guild_id}/{model_id} nao foi encontrada apos atualizacao."
             )
 
         status = "ativa" if updated.is_enabled else "inativa"
         await interaction.followup.send(
-            f"Platform `{updated.id}` (`{updated.organization}` / `{updated.model}`) agora esta {status}.",
+            f"Modelo `{updated.id}` (`{updated.organization}` / `{updated.model}`) agora esta {status}.",
             ephemeral=True,
         )
 

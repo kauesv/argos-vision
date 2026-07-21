@@ -1,6 +1,6 @@
 from typing import Any
 
-from domain.models import AIAnalysisPlatformConfig, Guild
+from domain.models import AIAnalysisModelConfig, Guild
 from repositories.ai_analysis.ai_analysis_repository import AiAnalysisRepository
 from services.langsmith_usage import (
     LangSmithUsageError,
@@ -31,8 +31,8 @@ class AIUsageReportingService:
 
         return await ensure_guild_exists(self._repository, guild)
 
-    async def list_platform_configs(self, guild_id: int) -> list[AIAnalysisPlatformConfig]:
-        return await self._repository.platforms.list_platform_configs(guild_id)
+    async def list_model_configs(self, guild_id: int) -> list[AIAnalysisModelConfig]:
+        return await self._repository.providers.list_model_configs(guild_id)
 
     def build_report(
         self,

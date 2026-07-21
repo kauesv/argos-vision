@@ -5,7 +5,7 @@ from repositories.ai_analysis.action import ActionRepository
 from repositories.ai_analysis.audit import AuditRepository
 from repositories.ai_analysis.batch import BatchRepository
 from repositories.ai_analysis.channel import ChannelRepository
-from repositories.ai_analysis.platform import PlatformRepository
+from repositories.ai_analysis.provider import ProviderRepository
 from repositories.ai_analysis.rule import RuleRepository
 from repositories.guild import GuildRepository
 
@@ -19,7 +19,7 @@ class AiAnalysisRepository:
     rules: RuleRepository
     actions: ActionRepository
     audits: AuditRepository
-    platforms: PlatformRepository
+    providers: ProviderRepository
     batches: BatchRepository
 
     @classmethod
@@ -30,6 +30,6 @@ class AiAnalysisRepository:
             rules=RuleRepository(database),
             actions=ActionRepository(database),
             audits=AuditRepository(database),
-            platforms=PlatformRepository(database),
+            providers=ProviderRepository(database),
             batches=BatchRepository(database),
         )

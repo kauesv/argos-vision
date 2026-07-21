@@ -41,7 +41,7 @@ class AIUsageAdminGroup(BaseAdminGroup):
         for command_name in (
             "details_channel",
             "details_server",
-            "details_platform",
+            "details_model",
         ):
             self.remove_command(command_name)
 
@@ -160,11 +160,11 @@ class AIUsageAdminGroup(BaseAdminGroup):
         )
 
     @app_commands.command(
-        name="details_platform",
+        name="details_model",
         description="Detalhes do consumo de IA filtrando por provider e modelo.",
     )
     @app_commands.choices(provider=AI_PROVIDER_CHOICES, period_type=PERIOD_TYPE_CHOICES)
-    async def details_platform(
+    async def details_model(
         self,
         interaction: discord.Interaction,
         provider: app_commands.Choice[str],

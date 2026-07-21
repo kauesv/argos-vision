@@ -26,18 +26,29 @@ CREATE TABLE IF NOT EXISTS ai_analysis_log_channel_config (
     FOREIGN KEY (guild_id) REFERENCES guild(id) ON DELETE CASCADE
 );
 
-CREATE TABLE IF NOT EXISTS ai_analysis_platform_config (
+CREATE TABLE IF NOT EXISTS ai_analysis_provider_config (
     id BIGSERIAL PRIMARY KEY,
     guild_id BIGINT NOT NULL,
     organization TEXT NOT NULL,
-    model TEXT NOT NULL,
     api_key TEXT NOT NULL,
-    is_enabled BOOLEAN NOT NULL DEFAULT FALSE,
     deleted_at TIMESTAMPTZ NULL,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     UNIQUE(guild_id, organization),
     FOREIGN KEY (guild_id) REFERENCES guild(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS ai_analysis_model_config (
+    id BIGSERIAL PRIMARY KEY,
+    guild_id BIGINT NOT NULL,
+    provider_config_id BIGINT NOT NULL,
+    model TEXT NOT NULL,
+    is_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+    deleted_at TIMESTAMPTZ NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (guild_id) REFERENCES guild(id) ON DELETE CASCADE,
+    FOREIGN KEY (provider_config_id) REFERENCES ai_analysis_provider_config(id) ON DELETE CASCADE
 );
 
 CREATE TABLE IF NOT EXISTS ai_analysis_channel_config (
@@ -199,3 +210,11 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_ai_analysis_rule_action_active_order
 CREATE UNIQUE INDEX IF NOT EXISTS uq_ai_analysis_action_config_active_name
     ON ai_analysis_action_config (guild_id, name)
     WHERE deleted_at IS NULL;
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_ai_analysis_model_config_active_provider_model
+    ON ai_analysis_model_config (provider_config_id, model)
+    WHERE deleted_at IS NULL;
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_ai_analysis_model_config_one_enabled
+    ON ai_analysis_model_config (guild_id)
+    WHERE is_enabled = TRUE AND deleted_at IS NULL;

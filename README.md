@@ -17,7 +17,7 @@ O runtime é dividido em três partes:
 - Sincronização de metadados das guilds visíveis ao bot no startup, entrada e refresh diário.
 - Configuração por servidor de canais monitorados para coleta periódica.
 - Configuração de canais de log por tipo de evento.
-- Cadastro de plataforma/modelo de IA por guild.
+- Cadastro de providers e modelos de IA por guild.
 - Cadastro de regras de análise com tipo de violação, ação e severidade.
 - Persistência de batches de mensagens em PostgreSQL.
 - Enfileiramento assíncrono com Redis + RQ.
@@ -38,7 +38,7 @@ O runtime é dividido em três partes:
 
 - `bot_discord/`: bot, comandos slash/prefix, eventos e tasks.
 - `database/`: conexão PostgreSQL e schema.
-- `repositories/`: acesso a dados de guilds, canais, regras, plataformas, logs e batches.
+- `repositories/`: acesso a dados de guilds, canais, regras, providers, modelos, logs e batches.
 - `infrastructure/queue/`: registry de filas e adaptadores RQ.
 - `workers/`: handlers executados fora do processo principal do bot.
 - `domain/`: modelos e enums da aplicação.
@@ -67,11 +67,10 @@ O runtime é dividido em três partes:
 - `/ai_analysis set_log_channel`
 - `/ai_analysis list_log_channels`
 - `/ai_analysis remove_log_channel`
-- `/ai_analysis set_platform`
+- `/ai_analysis settings`
 - `/ai_analysis add_rule`
 - `/ai_analysis list_rules`
 - `/ai_analysis remove_rule`
-- `/ai_analysis settings`
 
 ### Grupo `/queue`
 
@@ -182,7 +181,8 @@ Tabelas principais:
 - `guild`
 - `ai_analysis_channel_config`
 - `ai_analysis_log_channel_config`
-- `ai_analysis_platform_config`
+- `ai_analysis_provider_config`
+- `ai_analysis_model_config`
 - `ai_analysis_rule_config`
 - `ai_analysis_batch`
 
@@ -202,7 +202,7 @@ O schema e os indices sao aplicados no startup a partir de `database/schemas/tab
 ## Estado atual e limitações
 
 - O worker ainda não chama nenhum provedor de IA; ele só registra o ciclo do batch e imprime os conteúdos coletados.
-- As configurações de plataforma e regras já são persistidas, mas ainda não dirigem decisões automatizadas de moderação.
+- As configurações de providers, modelos e regras já são persistidas, mas ainda não dirigem decisões automatizadas de moderação.
 - Existe mapeamento de `GUILD_ID` no `.env.example`, porém essa variável não participa do runtime atual.
 - A porta `8080` no serviço `bot` parece reservada para uso futuro.
 
@@ -225,7 +225,7 @@ O schema e os indices sao aplicados no startup a partir de `database/schemas/tab
 
 ## Próximos passos naturais
 
-- Integrar o worker com o provedor configurado em `ai_analysis_platform_config`.
+- Integrar o worker com o provider/modelo ativo configurado em `ai_analysis_model_config`.
 - Aplicar `ai_analysis_rule_config` ao resultado da análise.
 - Enviar eventos para os canais de log configurados.
 - Materializar ações de moderação (`notification`, `mute`, `kick`, `ban`, etc.) com trilha de auditoria.
