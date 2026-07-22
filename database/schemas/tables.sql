@@ -95,54 +95,54 @@ CREATE TABLE IF NOT EXISTS ai_analysis_channel_rule (
 CREATE TABLE IF NOT EXISTS ai_analysis_action_config (
     id BIGSERIAL PRIMARY KEY,
     guild_id BIGINT NOT NULL,
-    name TEXT NOT NULL CHECK (NULLIF(TRIM(name), '') IS NOT NULL),
-    action_type TEXT NOT NULL CHECK (     
+    name TEXT NOT NULL CONSTRAINT ck_ai_analysis_action_config_name_not_empty CHECK (NULLIF(TRIM(name), '') IS NOT NULL),
+    action_type TEXT NOT NULL CONSTRAINT ck_ai_analysis_action_config_action_type CHECK (
         action_type IN ('ban', 'kick', 'add_role', 'notification', 'mute')                              
     ),
-
-    delete_message_seconds INTEGER NULL CHECK (delete_message_seconds IS NULL OR delete_message_seconds BETWEEN 0 AND 604800),
-    duration_seconds INTEGER NULL CHECK (duration_seconds IS NULL OR duration_seconds BETWEEN 1 AND 2419200),
-    role_id BIGINT NULL,
-    message_template TEXT NULL,
 
     is_enabled BOOLEAN NOT NULL DEFAULT TRUE,
     deleted_at TIMESTAMPTZ NULL,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     UNIQUE(id, guild_id),
-    FOREIGN KEY (guild_id) REFERENCES guild(id) ON DELETE CASCADE,
+    FOREIGN KEY (guild_id) REFERENCES guild(id) ON DELETE CASCADE
+);
 
-    CHECK (
-        (action_type = 'ban'
-            AND delete_message_seconds IS NOT NULL
-            AND duration_seconds IS NULL
-            AND role_id IS NULL
-            AND message_template IS NULL)
-        OR
-        (action_type = 'kick'
-            AND delete_message_seconds IS NULL
-            AND duration_seconds IS NULL
-            AND role_id IS NULL
-            AND message_template IS NULL)
-        OR
-        (action_type = 'mute'
-            AND duration_seconds IS NOT NULL
-            AND delete_message_seconds IS NULL
-            AND role_id IS NULL
-            AND message_template IS NULL)
-        OR
-        (action_type = 'add_role'
-            AND role_id IS NOT NULL
-            AND delete_message_seconds IS NULL
-            AND duration_seconds IS NULL
-            AND message_template IS NULL)
-        OR
-        (action_type = 'notification'
-            AND NULLIF(TRIM(message_template), '') IS NOT NULL
-            AND delete_message_seconds IS NULL
-            AND duration_seconds IS NULL
-            AND role_id IS NULL)
-    )
+CREATE TABLE IF NOT EXISTS ai_analysis_ban_config (
+    action_id BIGINT PRIMARY KEY,
+    guild_id BIGINT NOT NULL,
+    delete_message_seconds INTEGER NOT NULL CHECK (delete_message_seconds BETWEEN 0 AND 604800),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (action_id, guild_id) REFERENCES ai_analysis_action_config(id, guild_id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS ai_analysis_mute_config (
+    action_id BIGINT PRIMARY KEY,
+    guild_id BIGINT NOT NULL,
+    duration_seconds INTEGER NOT NULL CHECK (duration_seconds BETWEEN 1 AND 2419200),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (action_id, guild_id) REFERENCES ai_analysis_action_config(id, guild_id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS ai_analysis_add_role_config (
+    action_id BIGINT PRIMARY KEY,
+    guild_id BIGINT NOT NULL,
+    role_id BIGINT NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (action_id, guild_id) REFERENCES ai_analysis_action_config(id, guild_id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS ai_analysis_notification_config (
+    action_id BIGINT PRIMARY KEY,
+    guild_id BIGINT NOT NULL,
+    message_template TEXT NOT NULL CHECK (NULLIF(TRIM(message_template), '') IS NOT NULL),
+    delivery TEXT NOT NULL DEFAULT 'dm' CHECK (delivery IN ('dm', 'channel')),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (action_id, guild_id) REFERENCES ai_analysis_action_config(id, guild_id) ON DELETE CASCADE
 );
 
 CREATE TABLE IF NOT EXISTS ai_analysis_rule_action (
@@ -213,6 +213,18 @@ CREATE INDEX IF NOT EXISTS idx_ai_analysis_channel_rule_guild_rule
 
 CREATE INDEX IF NOT EXISTS idx_ai_analysis_action_config_guild_id
     ON ai_analysis_action_config (guild_id);
+
+CREATE INDEX IF NOT EXISTS idx_ai_analysis_ban_config_guild_id
+    ON ai_analysis_ban_config (guild_id);
+
+CREATE INDEX IF NOT EXISTS idx_ai_analysis_mute_config_guild_id
+    ON ai_analysis_mute_config (guild_id);
+
+CREATE INDEX IF NOT EXISTS idx_ai_analysis_add_role_config_guild_id
+    ON ai_analysis_add_role_config (guild_id);
+
+CREATE INDEX IF NOT EXISTS idx_ai_analysis_notification_config_guild_id
+    ON ai_analysis_notification_config (guild_id);
 
 CREATE INDEX IF NOT EXISTS idx_ai_analysis_rule_action_guild_rule_order
     ON ai_analysis_rule_action (guild_id, rule_id, execution_order);

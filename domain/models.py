@@ -108,6 +108,7 @@ class AIAnalysisActionConfig:
     duration_seconds: int | None = None
     role_id: int | None = None
     message_template: str | None = None
+    notification_delivery: str = "channel"
     is_enabled: bool = True
     deleted_at: datetime | None = None
     updated_at: datetime | None = None

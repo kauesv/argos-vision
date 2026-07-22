@@ -14,6 +14,11 @@ ACTION_CHOICES = [
     for action in RuleActionType
 ]
 
+NOTIFICATION_DELIVERY_CHOICES = [
+    app_commands.Choice(name="dm", value="dm"),
+    app_commands.Choice(name="channel", value="channel"),
+]
+
 LOG_TYPE_CHOICES = [
     app_commands.Choice(name=log_type.value, value=log_type.value)
     for log_type in LogType

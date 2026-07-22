@@ -18,10 +18,11 @@ class ActionRepository(BaseRepository):
             guild_id=row["guild_id"],
             name=row["name"],
             action_type=row["action_type"],
-            delete_message_seconds=row["delete_message_seconds"],
-            duration_seconds=row["duration_seconds"],
-            role_id=row["role_id"],
-            message_template=row["message_template"],
+            delete_message_seconds=row["ban_delete_message_seconds"],
+            duration_seconds=row["mute_duration_seconds"],
+            role_id=row["add_role_role_id"],
+            message_template=row["notification_message_template"],
+            notification_delivery=row["notification_delivery"] or "channel",
             is_enabled=row["is_enabled"],
             deleted_at=cls._parse_datetime(row["deleted_at"]),
             updated_at=cls._parse_datetime(row["updated_at"]),
@@ -51,24 +52,16 @@ class ActionRepository(BaseRepository):
                         guild_id,
                         name,
                         action_type,
-                        delete_message_seconds,
-                        duration_seconds,
-                        role_id,
-                        message_template,
                         is_enabled,
                         deleted_at
                     )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?)
                     RETURNING id
                     """,
                     (
                         action.guild_id,
                         action.name,
                         action.action_type,
-                        action.delete_message_seconds,
-                        action.duration_seconds,
-                        action.role_id,
-                        action.message_template,
                         action.is_enabled,
                         self._serialize_datetime(action.deleted_at),
                     ),
@@ -82,22 +75,14 @@ class ActionRepository(BaseRepository):
                         guild_id,
                         name,
                         action_type,
-                        delete_message_seconds,
-                        duration_seconds,
-                        role_id,
-                        message_template,
                         is_enabled,
                         deleted_at
                     )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?)
                     ON CONFLICT(id) DO UPDATE SET
                         guild_id = excluded.guild_id,
                         name = excluded.name,
                         action_type = excluded.action_type,
-                        delete_message_seconds = excluded.delete_message_seconds,
-                        duration_seconds = excluded.duration_seconds,
-                        role_id = excluded.role_id,
-                        message_template = excluded.message_template,
                         is_enabled = excluded.is_enabled,
                         deleted_at = excluded.deleted_at,
                         updated_at = CURRENT_TIMESTAMP
@@ -107,21 +92,91 @@ class ActionRepository(BaseRepository):
                         action.guild_id,
                         action.name,
                         action.action_type,
-                        action.delete_message_seconds,
-                        action.duration_seconds,
-                        action.role_id,
-                        action.message_template,
                         action.is_enabled,
                         self._serialize_datetime(action.deleted_at),
                     ),
                 )
                 action_id = action.id
+
+            await self._replace_specific_action_config(connection, action_id, action)
             await connection.commit()
 
         persisted = await self.get_action(action_id, include_deleted=True)
         if persisted is None:
             raise LookupError(f"Action config {action_id} was not persisted.")
         return persisted
+
+    async def _replace_specific_action_config(
+        self,
+        connection,
+        action_id: int,
+        action: AIAnalysisActionConfig,
+    ) -> None:
+        for table_name in (
+            "ai_analysis_ban_config",
+            "ai_analysis_mute_config",
+            "ai_analysis_add_role_config",
+            "ai_analysis_notification_config",
+        ):
+            await connection.execute(
+                f"DELETE FROM {table_name} WHERE action_id = ?",
+                (action_id,),
+            )
+
+        if action.action_type == "ban":
+            await connection.execute(
+                """
+                INSERT INTO ai_analysis_ban_config (
+                    action_id,
+                    guild_id,
+                    delete_message_seconds
+                )
+                VALUES (?, ?, ?)
+                """,
+                (action_id, action.guild_id, action.delete_message_seconds),
+            )
+        elif action.action_type == "mute":
+            await connection.execute(
+                """
+                INSERT INTO ai_analysis_mute_config (
+                    action_id,
+                    guild_id,
+                    duration_seconds
+                )
+                VALUES (?, ?, ?)
+                """,
+                (action_id, action.guild_id, action.duration_seconds),
+            )
+        elif action.action_type == "add_role":
+            await connection.execute(
+                """
+                INSERT INTO ai_analysis_add_role_config (
+                    action_id,
+                    guild_id,
+                    role_id
+                )
+                VALUES (?, ?, ?)
+                """,
+                (action_id, action.guild_id, action.role_id),
+            )
+        elif action.action_type == "notification":
+            await connection.execute(
+                """
+                INSERT INTO ai_analysis_notification_config (
+                    action_id,
+                    guild_id,
+                    message_template,
+                    delivery
+                )
+                VALUES (?, ?, ?, ?)
+                """,
+                (
+                    action_id,
+                    action.guild_id,
+                    action.message_template,
+                    action.notification_delivery,
+                ),
+            )
 
     async def get_action(
         self,
@@ -130,13 +185,28 @@ class ActionRepository(BaseRepository):
         include_deleted: bool = False,
     ) -> AIAnalysisActionConfig | None:
         query = """
-            SELECT id, guild_id, name, action_type, delete_message_seconds, duration_seconds,
-                   role_id, message_template, is_enabled, deleted_at, updated_at, created_at
-            FROM ai_analysis_action_config
-            WHERE id = ?
+            SELECT a.id,
+                   a.guild_id,
+                   a.name,
+                   a.action_type,
+                   b.delete_message_seconds AS ban_delete_message_seconds,
+                   m.duration_seconds AS mute_duration_seconds,
+                   ar.role_id AS add_role_role_id,
+                   n.message_template AS notification_message_template,
+                   n.delivery AS notification_delivery,
+                   a.is_enabled,
+                   a.deleted_at,
+                   a.updated_at,
+                   a.created_at
+            FROM ai_analysis_action_config a
+            LEFT JOIN ai_analysis_ban_config b ON b.action_id = a.id
+            LEFT JOIN ai_analysis_mute_config m ON m.action_id = a.id
+            LEFT JOIN ai_analysis_add_role_config ar ON ar.action_id = a.id
+            LEFT JOIN ai_analysis_notification_config n ON n.action_id = a.id
+            WHERE a.id = ?
         """
         if not include_deleted:
-            query += " AND deleted_at IS NULL"
+            query += " AND a.deleted_at IS NULL"
 
         async with self._database.connect() as connection:
             cursor = await connection.execute(query, (action_id,))
@@ -151,14 +221,29 @@ class ActionRepository(BaseRepository):
         include_deleted: bool = False,
     ) -> list[AIAnalysisActionConfig]:
         query = """
-            SELECT id, guild_id, name, action_type, delete_message_seconds, duration_seconds,
-                   role_id, message_template, is_enabled, deleted_at, updated_at, created_at
-            FROM ai_analysis_action_config
-            WHERE guild_id = ?
+            SELECT a.id,
+                   a.guild_id,
+                   a.name,
+                   a.action_type,
+                   b.delete_message_seconds AS ban_delete_message_seconds,
+                   m.duration_seconds AS mute_duration_seconds,
+                   ar.role_id AS add_role_role_id,
+                   n.message_template AS notification_message_template,
+                   n.delivery AS notification_delivery,
+                   a.is_enabled,
+                   a.deleted_at,
+                   a.updated_at,
+                   a.created_at
+            FROM ai_analysis_action_config a
+            LEFT JOIN ai_analysis_ban_config b ON b.action_id = a.id
+            LEFT JOIN ai_analysis_mute_config m ON m.action_id = a.id
+            LEFT JOIN ai_analysis_add_role_config ar ON ar.action_id = a.id
+            LEFT JOIN ai_analysis_notification_config n ON n.action_id = a.id
+            WHERE a.guild_id = ?
         """
         if not include_deleted:
-            query += " AND deleted_at IS NULL"
-        query += " ORDER BY id"
+            query += " AND a.deleted_at IS NULL"
+        query += " ORDER BY a.id"
 
         async with self._database.connect() as connection:
             cursor = await connection.execute(query, (guild_id,))
@@ -209,6 +294,16 @@ class ActionRepository(BaseRepository):
                 """,
                 (action_id,),
             )
+            for table_name in (
+                "ai_analysis_ban_config",
+                "ai_analysis_mute_config",
+                "ai_analysis_add_role_config",
+                "ai_analysis_notification_config",
+            ):
+                await connection.execute(
+                    f"DELETE FROM {table_name} WHERE action_id = ?",
+                    (action_id,),
+                )
             await connection.commit()
 
     async def upsert_rule_action(
@@ -330,16 +425,21 @@ class ActionRepository(BaseRepository):
                    a.guild_id,
                    a.name,
                    a.action_type,
-                   a.delete_message_seconds,
-                   a.duration_seconds,
-                   a.role_id,
-                   a.message_template,
+                   b.delete_message_seconds AS ban_delete_message_seconds,
+                   m.duration_seconds AS mute_duration_seconds,
+                   arc.role_id AS add_role_role_id,
+                   n.message_template AS notification_message_template,
+                   n.delivery AS notification_delivery,
                    a.is_enabled,
                    a.deleted_at,
                    a.updated_at,
                    a.created_at
             FROM ai_analysis_rule_action ra
             JOIN ai_analysis_action_config a ON a.id = ra.action_id AND a.guild_id = ra.guild_id
+            LEFT JOIN ai_analysis_ban_config b ON b.action_id = a.id
+            LEFT JOIN ai_analysis_mute_config m ON m.action_id = a.id
+            LEFT JOIN ai_analysis_add_role_config arc ON arc.action_id = a.id
+            LEFT JOIN ai_analysis_notification_config n ON n.action_id = a.id
             WHERE ra.guild_id = ?
         """
         params: list[int] = [guild_id]

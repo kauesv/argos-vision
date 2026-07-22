@@ -55,6 +55,19 @@ class AIAnalysisSetupService:
         *,
         is_enabled: bool,
     ) -> AIAnalysisSetupStatus:
+        if is_enabled:
+            status = await self.get_status(guild_id)
+            if not status.guild_enabled:
+                raise ValueError(
+                    "A guild esta inativa no sistema. O servico de analise por IA permanece desativado."
+                )
+            if status.missing_required_setup_steps:
+                pending = "; ".join(status.missing_required_setup_steps)
+                raise ValueError(
+                    "Conclua o checklist obrigatorio antes de ativar o servico de analise por IA. "
+                    f"Pendencias: {pending}."
+                )
+
         updated = await self.repository.guilds.set_ai_analysis_enabled(
             guild_id,
             is_enabled=is_enabled,
@@ -577,6 +590,7 @@ class AIAnalysisConfigurationService:
         duration_seconds: int | None = None,
         role_id: int | None = None,
         message_template: str | None = None,
+        notification_delivery: str = "channel",
         is_enabled: bool = True,
         action_id: int | None = None,
     ) -> AIAnalysisActionConfig:
@@ -589,6 +603,7 @@ class AIAnalysisConfigurationService:
             duration_seconds=duration_seconds,
             role_id=role_id,
             message_template=message_template,
+            notification_delivery=notification_delivery,
             is_enabled=is_enabled,
         )
         existing_actions = await self.list_actions(guild_id)
@@ -611,6 +626,7 @@ class AIAnalysisConfigurationService:
         duration_seconds: int | None,
         role_id: int | None,
         message_template: str | None,
+        notification_delivery: str,
         is_enabled: bool,
     ) -> AIAnalysisActionConfig:
         name = name.strip()
@@ -624,11 +640,13 @@ class AIAnalysisConfigurationService:
             duration_seconds = None
             role_id = None
             message_template = None
+            notification_delivery = "channel"
         elif action_type == "kick":
             delete_message_seconds = None
             duration_seconds = None
             role_id = None
             message_template = None
+            notification_delivery = "channel"
         elif action_type == "mute":
             duration_seconds = 3600 if duration_seconds is None else duration_seconds
             if not 1 <= duration_seconds <= 2419200:
@@ -636,12 +654,14 @@ class AIAnalysisConfigurationService:
             delete_message_seconds = None
             role_id = None
             message_template = None
+            notification_delivery = "channel"
         elif action_type == "add_role":
             if role_id is None:
                 raise ValueError("role_id e obrigatorio para a acao add_role.")
             delete_message_seconds = None
             duration_seconds = None
             message_template = None
+            notification_delivery = "channel"
         elif action_type == "notification":
             message_template = (
                 message_template
@@ -649,6 +669,8 @@ class AIAnalysisConfigurationService:
             ).strip()
             if not message_template:
                 raise ValueError("message_template nao pode ser vazio para notification.")
+            if notification_delivery not in ("dm", "channel"):
+                raise ValueError("notification_delivery deve ser `dm` ou `channel`.")
             delete_message_seconds = None
             duration_seconds = None
             role_id = None
@@ -664,6 +686,7 @@ class AIAnalysisConfigurationService:
             duration_seconds=duration_seconds,
             role_id=role_id,
             message_template=message_template,
+            notification_delivery=notification_delivery,
             is_enabled=is_enabled,
         )
 
@@ -850,7 +873,10 @@ class AIAnalysisConfigurationService:
             ]
         )
 
-        next_steps = setup_status.missing_steps or ["Nenhuma pendencia obrigatoria."]
+        if setup_status.guild_enabled and setup_status.missing_required_setup_steps:
+            next_steps = setup_status.missing_required_setup_steps
+        else:
+            next_steps = setup_status.missing_steps or ["Nenhuma pendencia obrigatoria."]
         checklist_lines = [
             f"[{'x' if setup_status.has_rules else ' '}] Regra cadastrada",
             f"[{'x' if setup_status.has_watched_channel else ' '}] Canal monitorado",

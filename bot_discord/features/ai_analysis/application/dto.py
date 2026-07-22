@@ -57,6 +57,17 @@ class AIAnalysisSetupStatus:
         return self.guild_enabled and self.ai_analysis_enabled
 
     @property
+    def missing_required_setup_steps(self) -> list[str]:
+        steps: list[str] = []
+        if not self.has_rules:
+            steps.append("Criar ao menos uma regra")
+        if not self.has_watched_channel:
+            steps.append("Definir ao menos um canal monitorado com regra")
+        if not self.has_enabled_model:
+            steps.append("Ativar um modelo de IA")
+        return steps
+
+    @property
     def missing_steps(self) -> list[str]:
         steps: list[str] = []
         if not self.guild_enabled:
@@ -65,13 +76,7 @@ class AIAnalysisSetupStatus:
         if not self.ai_analysis_enabled:
             steps.append("Ativar o servico de analise por IA")
             return steps
-        if not self.has_rules:
-            steps.append("Criar ao menos uma regra")
-        if not self.has_watched_channel:
-            steps.append("Definir ao menos um canal monitorado com regra")
-        if not self.has_enabled_model:
-            steps.append("Ativar um modelo de IA")
-        return steps
+        return self.missing_required_setup_steps
 
     @property
     def progress_label(self) -> str:

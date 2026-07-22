@@ -1,3 +1,5 @@
+from string import Formatter
+
 import discord
 
 from bot_discord.features.ai_analysis.application.dto import AIAnalysisSettingsSnapshot
@@ -14,6 +16,7 @@ from bot_discord.integrations.discord.choices import (
     ACTION_CHOICES,
     AI_PROVIDER_CHOICES,
     LOG_TYPE_CHOICES,
+    NOTIFICATION_DELIVERY_CHOICES,
     RULE_TYPE_CHOICES,
     SEVERITY_CHOICES,
 )
@@ -29,6 +32,52 @@ from domain.models import (
 
 
 AI_ANALYSIS_SETTINGS_SCOPE = "ai_analysis.settings"
+NOTIFICATION_TEMPLATE_TAGS: tuple[str, ...] = (
+    "guild_id",
+    "guild_name",
+    "user_id",
+    "user_name",
+    "user_mention",
+    "channel_id",
+    "channel_mention",
+    "message_id",
+    "message_content",
+    "rule_id",
+    "rule_type",
+    "rule_description",
+    "severity",
+    "rationale",
+    "reason",
+)
+
+
+class ModerationActionError(RuntimeError):
+    pass
+
+
+def format_notification_template_tags() -> str:
+    tags = ", ".join(f"`{{{tag}}}`" for tag in NOTIFICATION_TEMPLATE_TAGS)
+    return f"Tags disponiveis para notification: {tags}."
+
+
+def validate_notification_template(template: str) -> None:
+    try:
+        invalid_tags: set[str] = set()
+        for _, field_name, format_spec, conversion in Formatter().parse(template):
+            if not field_name:
+                continue
+            if field_name not in NOTIFICATION_TEMPLATE_TAGS:
+                invalid_tags.add(field_name)
+            if format_spec or conversion:
+                raise ModerationActionError(
+                    "Template de notification aceita apenas tags simples como `{user_mention}`."
+                )
+    except ValueError as exc:
+        raise ModerationActionError("Template de notification invalido.") from exc
+
+    if invalid_tags:
+        tags = ", ".join(f"`{{{tag}}}`" for tag in sorted(invalid_tags))
+        raise ModerationActionError(f"Template usa tag desconhecida: {tags}.")
 
 
 class ManagedView(discord.ui.View):
@@ -387,22 +436,12 @@ class ModelConfigModal(discord.ui.Modal, title="Atualizar modelo de IA"):
         )
 
 
-def _action_config_value(action: AIAnalysisActionConfig) -> str:
-    if action.action_type == "ban":
-        return str(action.delete_message_seconds or 86400)
-    if action.action_type == "mute":
-        return str(action.duration_seconds or 3600)
-    if action.action_type == "add_role":
-        return str(action.role_id or "")
-    if action.action_type == "notification":
-        return action.message_template or ""
-    return ""
-
-
-class ActionConfigModal(discord.ui.Modal, title="Configurar acao de regra"):
+class BaseActionConfigModal(discord.ui.Modal):
     def __init__(
         self,
         *,
+        title: str,
+        action_type: str,
         guild_id: int,
         service: AIAnalysisConfigurationService,
         settings_view: "AIAnalysisSettingsView",
@@ -411,76 +450,36 @@ class ActionConfigModal(discord.ui.Modal, title="Configurar acao de regra"):
         existing_action: AIAnalysisActionConfig | None = None,
         panel_view: ManagedView | None = None,
     ) -> None:
-        super().__init__()
+        super().__init__(title=title)
         self.action_id = action_id
+        self.action_type = action_type
         self.guild_id = guild_id
         self.service = service
         self.settings_view = settings_view
         self.author_id = author_id
         self.panel_view = panel_view
-        selected_action_type = existing_action.action_type if existing_action is not None else None
-        self.action_type = discord.ui.Label(
-            text="Tipo da acao",
-            component=discord.ui.Select(
-                placeholder="Selecione o tipo da acao",
-                options=[
-                    discord.SelectOption(
-                        label=choice.name,
-                        value=choice.value,
-                        default=choice.value == selected_action_type,
-                    )
-                    for choice in ACTION_CHOICES
-                ],
-                min_values=1,
-                max_values=1,
-            ),
-        )
         self.name = discord.ui.TextInput(
             label="Nome da acao",
             min_length=1,
             max_length=80,
-            placeholder="Ex.: Mute 1h",
+            placeholder="Ex.: Mute 1h" if action_type == "mute" else "Ex.: Acao de moderacao",
             default=existing_action.name if existing_action is not None else None,
         )
-        self.config_value = discord.ui.TextInput(
-            label="Valor da configuracao",
-            required=False,
-            min_length=0,
-            max_length=1000,
-            style=discord.TextStyle.paragraph,
-            placeholder="ban: segundos apagados | mute: segundos | add_role: role_id | notification: template",
-            default=_action_config_value(existing_action) if existing_action is not None else None,
-        )
-        self.add_item(self.action_type)
         self.add_item(self.name)
-        self.add_item(self.config_value)
 
-    async def on_submit(self, interaction: discord.Interaction) -> None:
+    async def _save_action(
+        self,
+        interaction: discord.Interaction,
+        *,
+        delete_message_seconds: int | None = None,
+        duration_seconds: int | None = None,
+        role_id: int | None = None,
+        message_template: str | None = None,
+        notification_delivery: str = "channel",
+    ) -> None:
         if interaction.user.id != self.author_id:
             await interaction.response.send_message(
                 "Apenas quem executou o comando pode usar este modal.",
-                ephemeral=True,
-            )
-            return
-
-        action_type = self.action_type.component.values[0]
-        value = str(self.config_value).strip()
-        delete_message_seconds: int | None = None
-        duration_seconds: int | None = None
-        role_id: int | None = None
-        message_template: str | None = None
-        try:
-            if action_type == "ban" and value:
-                delete_message_seconds = int(value)
-            elif action_type == "mute" and value:
-                duration_seconds = int(value)
-            elif action_type == "add_role":
-                role_id = int(value)
-            elif action_type == "notification":
-                message_template = value or None
-        except ValueError:
-            await interaction.response.send_message(
-                "Valor da configuracao invalido para o tipo de acao selecionado.",
                 ephemeral=True,
             )
             return
@@ -492,18 +491,22 @@ class ActionConfigModal(discord.ui.Modal, title="Configurar acao de regra"):
             action = await self.service.upsert_action(
                 guild_id=self.guild_id,
                 name=str(self.name),
-                action_type=action_type,
+                action_type=self.action_type,
                 delete_message_seconds=delete_message_seconds,
                 duration_seconds=duration_seconds,
                 role_id=role_id,
                 message_template=message_template,
+                notification_delivery=notification_delivery,
                 action_id=self.action_id,
             )
         except ValueError as exc:
+            error_message = str(exc)
+            if self.action_type == "notification":
+                error_message = f"{error_message}\n{format_notification_template_tags()}"
             await safe_followup_send(
                 AI_ANALYSIS_SETTINGS_SCOPE,
                 interaction,
-                str(exc),
+                error_message,
                 ephemeral=True,
             )
             return
@@ -511,12 +514,208 @@ class ActionConfigModal(discord.ui.Modal, title="Configurar acao de regra"):
         await self.settings_view.refresh_message()
         if self.panel_view is not None:
             await self.panel_view._refresh_message()
+        message = f"Acao `{action.name}` salva como `{action.action_type}`."
+        if action.action_type == "notification":
+            message = f"{message}\n{format_notification_template_tags()}"
         await safe_followup_send(
             AI_ANALYSIS_SETTINGS_SCOPE,
             interaction,
-            f"Acao `{action.name}` salva como `{action.action_type}`.",
+            message,
             ephemeral=True,
         )
+
+
+class BanActionConfigModal(BaseActionConfigModal):
+    def __init__(self, **kwargs) -> None:
+        existing_action = kwargs.get("existing_action")
+        super().__init__(
+            title="Configurar acao ban",
+            action_type="ban",
+            **kwargs,
+        )
+        self.delete_message_seconds = discord.ui.TextInput(
+            label="Segundos de mensagens para apagar",
+            required=False,
+            min_length=1,
+            max_length=6,
+            placeholder="0 a 604800. Padrao: 86400",
+            default=(
+                str(existing_action.delete_message_seconds)
+                if existing_action is not None and existing_action.delete_message_seconds is not None
+                else None
+            ),
+        )
+        self.add_item(self.delete_message_seconds)
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        try:
+            delete_message_seconds = (
+                int(str(self.delete_message_seconds))
+                if str(self.delete_message_seconds).strip()
+                else None
+            )
+        except ValueError:
+            await interaction.response.send_message(
+                "Informe um numero valido de segundos para apagar mensagens.",
+                ephemeral=True,
+            )
+            return
+        await self._save_action(
+            interaction,
+            delete_message_seconds=delete_message_seconds,
+        )
+
+
+class KickActionConfigModal(BaseActionConfigModal):
+    def __init__(self, **kwargs) -> None:
+        super().__init__(
+            title="Configurar acao kick",
+            action_type="kick",
+            **kwargs,
+        )
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        await self._save_action(interaction)
+
+
+class MuteActionConfigModal(BaseActionConfigModal):
+    def __init__(self, **kwargs) -> None:
+        existing_action = kwargs.get("existing_action")
+        super().__init__(
+            title="Configurar acao mute",
+            action_type="mute",
+            **kwargs,
+        )
+        self.duration_seconds = discord.ui.TextInput(
+            label="Duracao do mute em segundos",
+            required=False,
+            min_length=1,
+            max_length=7,
+            placeholder="1 a 2419200. Padrao: 3600",
+            default=(
+                str(existing_action.duration_seconds)
+                if existing_action is not None and existing_action.duration_seconds is not None
+                else None
+            ),
+        )
+        self.add_item(self.duration_seconds)
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        try:
+            duration_seconds = (
+                int(str(self.duration_seconds))
+                if str(self.duration_seconds).strip()
+                else None
+            )
+        except ValueError:
+            await interaction.response.send_message(
+                "Informe um numero valido de segundos para o mute.",
+                ephemeral=True,
+            )
+            return
+        await self._save_action(
+            interaction,
+            duration_seconds=duration_seconds,
+        )
+
+
+class AddRoleActionConfigModal(BaseActionConfigModal):
+    def __init__(self, **kwargs) -> None:
+        existing_action = kwargs.get("existing_action")
+        super().__init__(
+            title="Configurar acao add_role",
+            action_type="add_role",
+            **kwargs,
+        )
+        self.role_id = discord.ui.TextInput(
+            label="ID do cargo a adicionar",
+            min_length=1,
+            max_length=30,
+            placeholder="Ex.: 123456789012345678",
+            default=(
+                str(existing_action.role_id)
+                if existing_action is not None and existing_action.role_id is not None
+                else None
+            ),
+        )
+        self.add_item(self.role_id)
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        try:
+            role_id = int(str(self.role_id).strip())
+        except ValueError:
+            await interaction.response.send_message(
+                "Informe um ID de cargo valido.",
+                ephemeral=True,
+            )
+            return
+        await self._save_action(interaction, role_id=role_id)
+
+
+class NotificationActionConfigModal(BaseActionConfigModal):
+    def __init__(self, **kwargs) -> None:
+        existing_action = kwargs.get("existing_action")
+        super().__init__(
+            title="Configurar acao notification",
+            action_type="notification",
+            **kwargs,
+        )
+        selected_delivery = (
+            existing_action.notification_delivery
+            if existing_action is not None
+            else "channel"
+        )
+        self.notification_delivery = discord.ui.Label(
+            text="Destino da notificacao",
+            component=discord.ui.Select(
+                placeholder="Selecione onde enviar",
+                options=[
+                    discord.SelectOption(
+                        label=choice.name,
+                        value=choice.value,
+                        default=choice.value == selected_delivery,
+                    )
+                    for choice in NOTIFICATION_DELIVERY_CHOICES
+                ],
+                min_values=1,
+                max_values=1,
+            ),
+        )
+        self.message_template = discord.ui.TextInput(
+            label="Mensagem da notificacao",
+            min_length=1,
+            max_length=1000,
+            style=discord.TextStyle.paragraph,
+            placeholder="Ex.: Ola {user_mention}, pare com isso.",
+            default=existing_action.message_template if existing_action is not None else None,
+        )
+        self.add_item(self.notification_delivery)
+        self.add_item(self.message_template)
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        message_template = str(self.message_template).strip()
+        try:
+            validate_notification_template(message_template)
+        except ModerationActionError as exc:
+            await interaction.response.send_message(
+                f"{exc}\n{format_notification_template_tags()}",
+                ephemeral=True,
+            )
+            return
+        await self._save_action(
+            interaction,
+            message_template=message_template,
+            notification_delivery=self.notification_delivery.component.values[0],
+        )
+
+
+ACTION_CONFIG_MODAL_BY_TYPE = {
+    "ban": BanActionConfigModal,
+    "kick": KickActionConfigModal,
+    "mute": MuteActionConfigModal,
+    "add_role": AddRoleActionConfigModal,
+    "notification": NotificationActionConfigModal,
+}
 
 
 class RuleConfigModal(discord.ui.Modal, title="Configurar regra de analise"):
@@ -1560,6 +1759,10 @@ def _build_embed_field_value(
     return first[: limit - len(suffix) - 3] + "..." + suffix
 
 
+def _build_missing_required_setup_steps(status) -> list[str]:
+    return status.missing_required_setup_steps
+
+
 def _build_log_lines(configs: list[AIAnalysisLogChannelConfig]) -> list[str]:
     return [f"<#{config.channel_id}> | tipo `{config.log_type}`" for config in configs]
 
@@ -2508,12 +2711,107 @@ class ActionSubView(SectionSubView):
     parent_view_cls = ActionManagementView
 
 
+class ActionTypeSelect(discord.ui.Select["ActionTypeSelectionView"]):
+    def __init__(self, selected_action_type: str | None = None) -> None:
+        super().__init__(
+            placeholder="Selecione o tipo da acao",
+            options=[
+                discord.SelectOption(
+                    label=choice.name,
+                    value=choice.value,
+                    default=choice.value == selected_action_type,
+                )
+                for choice in ACTION_CHOICES
+            ],
+            min_values=1,
+            max_values=1,
+        )
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        self.view.selected_action_type = self.values[0]
+        await safe_refresh_view(
+            self.view._interaction_scope,
+            interaction,
+            self.view,
+            embed=await self.view.build_embed(),
+        )
+
+
+class ActionTypeSelectionView(ActionSubView):
+    def __init__(
+        self,
+        *,
+        author_id: int,
+        service: AIAnalysisConfigurationService,
+        guild_id: int,
+        settings_view: "AIAnalysisSettingsView",
+        action_id: int | None = None,
+        existing_action: AIAnalysisActionConfig | None = None,
+    ) -> None:
+        super().__init__(
+            author_id=author_id,
+            service=service,
+            guild_id=guild_id,
+            settings_view=settings_view,
+        )
+        self.action_id = action_id
+        self.existing_action = existing_action
+        self.selected_action_type = (
+            existing_action.action_type if existing_action is not None else None
+        )
+        self.add_item(ActionTypeSelect(self.selected_action_type))
+
+    async def build_embed(self) -> discord.Embed:
+        selected = self.selected_action_type or "Nenhum tipo selecionado."
+        description = (
+            "Selecione o tipo da acao para abrir um formulario com campos especificos."
+        )
+        if self.existing_action is not None:
+            description = (
+                f"Atualizando `{self.existing_action.name}`. "
+                "Selecione o tipo da acao para abrir o formulario especifico."
+            )
+        embed = discord.Embed(
+            title="Selecionar tipo da acao",
+            description=description,
+            colour=discord.Colour.green(),
+        )
+        embed.add_field(name="Tipo selecionado", value=f"`{selected}`", inline=False)
+        return embed
+
+    @discord.ui.button(label="Continuar", style=discord.ButtonStyle.success, row=1)
+    async def continue_button(
+        self,
+        interaction: discord.Interaction,
+        button: discord.ui.Button,
+    ) -> None:
+        if self.selected_action_type is None:
+            await interaction.response.send_message(
+                "Selecione o tipo da acao antes de continuar.",
+                ephemeral=True,
+            )
+            return
+
+        modal_cls = ACTION_CONFIG_MODAL_BY_TYPE[self.selected_action_type]
+        await interaction.response.send_modal(
+            modal_cls(
+                action_id=self.action_id,
+                existing_action=self.existing_action,
+                guild_id=self.guild_id,
+                service=self.service,
+                settings_view=self.settings_view,
+                author_id=self.author_id,
+                panel_view=self,
+            )
+        )
+
+
 class ActionCreateView(ActionSubView):
     async def build_embed(self) -> discord.Embed:
         actions = await self.service.list_actions(self.guild_id)
         embed = discord.Embed(
             title="Criar acao de regra",
-            description="Abra o formulario para definir tipo e parametros da acao.",
+            description="Selecione o tipo da acao para abrir o formulario especifico.",
             colour=discord.Colour.green(),
         )
         embed.add_field(
@@ -2526,20 +2824,25 @@ class ActionCreateView(ActionSubView):
         )
         return embed
 
-    @discord.ui.button(label="Abrir formulario", style=discord.ButtonStyle.success)
+    @discord.ui.button(label="Selecionar tipo", style=discord.ButtonStyle.success)
     async def create_button(
         self,
         interaction: discord.Interaction,
         button: discord.ui.Button,
     ) -> None:
-        await interaction.response.send_modal(
-            ActionConfigModal(
-                guild_id=self.guild_id,
-                service=self.service,
-                settings_view=self.settings_view,
-                author_id=self.author_id,
-                panel_view=self,
-            )
+        view = ActionTypeSelectionView(
+            author_id=self.author_id,
+            service=self.service,
+            guild_id=self.guild_id,
+            settings_view=self.settings_view,
+        )
+        view.message = self.message or interaction.message
+        view.discord_guild = interaction.guild
+        await safe_refresh_view(
+            self._interaction_scope,
+            interaction,
+            view,
+            embed=await view.build_embed(),
         )
 
 
@@ -2615,11 +2918,11 @@ class ActionUpdateView(ActionActionView):
     async def build_embed(self) -> discord.Embed:
         return await self._build_action_embed(
             title="Atualizar acao de regra",
-            description="Selecione uma acao existente e abra o formulario para editar.",
+            description="Selecione uma acao existente e escolha o tipo para editar.",
             colour=discord.Colour.blurple(),
         )
 
-    @discord.ui.button(label="Abrir formulario", style=discord.ButtonStyle.primary, row=1)
+    @discord.ui.button(label="Selecionar tipo", style=discord.ButtonStyle.primary, row=1)
     async def open_form_button(
         self,
         interaction: discord.Interaction,
@@ -2632,16 +2935,21 @@ class ActionUpdateView(ActionActionView):
                 ephemeral=True,
             )
             return
-        await interaction.response.send_modal(
-            ActionConfigModal(
-                action_id=existing.id,
-                existing_action=existing,
-                guild_id=self.guild_id,
-                service=self.service,
-                settings_view=self.settings_view,
-                author_id=self.author_id,
-                panel_view=self,
-            )
+        view = ActionTypeSelectionView(
+            action_id=existing.id,
+            existing_action=existing,
+            guild_id=self.guild_id,
+            service=self.service,
+            settings_view=self.settings_view,
+            author_id=self.author_id,
+        )
+        view.message = self.message or interaction.message
+        view.discord_guild = interaction.guild
+        await safe_refresh_view(
+            self._interaction_scope,
+            interaction,
+            view,
+            embed=await view.build_embed(),
         )
 
 
@@ -3327,11 +3635,16 @@ class AIAnalysisSettingsView(discord.ui.View):
             self.toggle_service_button.disabled = True
             return
 
-        self.toggle_service_button.disabled = False
         if status.ai_analysis_enabled:
+            self.toggle_service_button.disabled = False
             self.toggle_service_button.label = "Desativar servico"
             self.toggle_service_button.style = discord.ButtonStyle.danger
+        elif status.completed_required_steps < status.total_required_steps:
+            self.toggle_service_button.disabled = True
+            self.toggle_service_button.label = "Checklist pendente"
+            self.toggle_service_button.style = discord.ButtonStyle.secondary
         else:
+            self.toggle_service_button.disabled = False
             self.toggle_service_button.label = "Ativar servico"
             self.toggle_service_button.style = discord.ButtonStyle.success
 
@@ -3413,11 +3726,28 @@ class AIAnalysisSettingsView(discord.ui.View):
                 ephemeral=True,
             )
             return
+        if (
+            not status.ai_analysis_enabled
+            and status.completed_required_steps < status.total_required_steps
+        ):
+            missing_steps = _build_missing_required_setup_steps(status)
+            await interaction.response.send_message(
+                (
+                    "Conclua o checklist obrigatorio antes de ativar o servico de analise por IA.\n"
+                    f"Pendencias: {'; '.join(missing_steps)}."
+                ),
+                ephemeral=True,
+            )
+            return
 
-        updated = await self.service.set_service_enabled(
-            self.guild_id,
-            is_enabled=not status.ai_analysis_enabled,
-        )
+        try:
+            updated = await self.service.set_service_enabled(
+                self.guild_id,
+                is_enabled=not status.ai_analysis_enabled,
+            )
+        except ValueError as exc:
+            await interaction.response.send_message(str(exc), ephemeral=True)
+            return
         action = "ativado" if updated.ai_analysis_enabled else "desativado"
         await safe_refresh_view(
             self._interaction_scope,
