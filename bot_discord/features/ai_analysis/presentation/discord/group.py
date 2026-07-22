@@ -385,6 +385,9 @@ class AiAnalysisAdminGroup(BaseAdminGroup):
         name="model_add",
         description="Configure um modelo de IA em um provider ja cadastrado.",
     )
+    @app_commands.describe(
+        api_key="API key do provider. Se omitida, usa a chave ja cadastrada.",
+    )
     @app_commands.choices(organization=AI_PROVIDER_CHOICES)
     async def model_add(
         self,

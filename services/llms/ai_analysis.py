@@ -63,6 +63,8 @@ MODEL_PROVIDERS = {
     AIProvider.OLLAMA.value: "ollama",
 }
 
+OLLAMA_CLOUD_BASE_URL = "https://ollama.com"
+
 
 SYSTEM_PROMPT = """
 <system>
@@ -297,7 +299,12 @@ def build_ai_analysis_model(
         ) from exc
 
     options = {"temperature": 0, **kwargs}
-    if model_config.api_key and model_provider != "ollama":
+    if model_config.api_key and model_provider == "ollama":
+        options["base_url"] = OLLAMA_CLOUD_BASE_URL
+        options["client_kwargs"] = {
+            "headers": {"Authorization": f"Bearer {model_config.api_key}"}
+        }
+    elif model_config.api_key:
         options["api_key"] = model_config.api_key
 
     return init_chat_model(
