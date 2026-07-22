@@ -75,6 +75,18 @@ class AIAnalysisChannelConfig:
 
 
 @dataclass(slots=True)
+class AIAnalysisChannelRuleConfig:
+    id: int | None = None
+    guild_id: int = 0
+    channel_id: int = 0
+    rule_id: int = 0
+    is_enabled: bool = True
+    deleted_at: datetime | None = None
+    updated_at: datetime | None = None
+    created_at: datetime | None = None
+
+
+@dataclass(slots=True)
 class AIAnalysisRuleConfig:
     id: int | None = None
     guild_id: int = 0

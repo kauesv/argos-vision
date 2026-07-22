@@ -13,13 +13,14 @@ class AIAnalysisSetupStatus:
     guild_enabled: bool
     ai_analysis_enabled: bool
     watched_channels_count: int
+    channel_rule_links_count: int
     models_count: int
     enabled_models_count: int
     rules_count: int
 
     @property
     def has_watched_channel(self) -> bool:
-        return self.watched_channels_count > 0
+        return self.watched_channels_count > 0 and self.channel_rule_links_count > 0
 
     @property
     def has_enabled_model(self) -> bool:
@@ -33,9 +34,9 @@ class AIAnalysisSetupStatus:
     def completed_required_steps(self) -> int:
         return sum(
             (
+                self.has_rules,
                 self.has_watched_channel,
                 self.has_enabled_model,
-                self.has_rules,
             )
         )
 
@@ -64,12 +65,12 @@ class AIAnalysisSetupStatus:
         if not self.ai_analysis_enabled:
             steps.append("Ativar o servico de analise por IA")
             return steps
-        if not self.has_watched_channel:
-            steps.append("Definir ao menos um canal monitorado")
-        if not self.has_enabled_model:
-            steps.append("Ativar um modelo de IA")
         if not self.has_rules:
             steps.append("Criar ao menos uma regra")
+        if not self.has_watched_channel:
+            steps.append("Definir ao menos um canal monitorado com regra")
+        if not self.has_enabled_model:
+            steps.append("Ativar um modelo de IA")
         return steps
 
     @property

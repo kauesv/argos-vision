@@ -2,7 +2,7 @@
 
 Bot de moderacao para Discord com coleta assíncrona de mensagens, persistência em PostgreSQL e processamento desacoplado via Redis/RQ.
 
-O projeto hoje já cobre a base operacional para monitorar canais, registrar regras/configurações por servidor e enfileirar lotes de mensagens para análise. O worker ainda está em modo inicial: ele consome o payload, registra o ciclo do batch no banco e prepara o terreno para a integração real com provedores de IA.
+O projeto hoje já cobre a base operacional para monitorar canais, registrar regras/configurações por servidor e enfileirar lotes de mensagens para análise. O worker consome o payload, busca o modelo ativo e analisa as mensagens com as regras vinculadas ao canal monitorado.
 
 ## Visão geral
 
@@ -19,17 +19,18 @@ O runtime é dividido em três partes:
 - Configuração de canais de log por tipo de evento.
 - Cadastro de providers e modelos de IA por guild.
 - Cadastro de regras de análise com tipo de violação, ação e severidade.
+- Vinculação de regras reutilizáveis a diferentes canais monitorados.
 - Persistência de batches de mensagens em PostgreSQL.
 - Enfileiramento assíncrono com Redis + RQ.
 - Comandos administrativos para inspeção, reprocessamento e purge de batches na fila.
 
 ## Fluxo de processamento
 
-1. Um administrador habilita um canal com `/ai_analysis watch_channel`.
+1. Um administrador habilita um canal com `/ai_analysis channel_watch`, informando uma ou mais regras.
 2. A task `ai_analysis_collection_loop` verifica periodicamente quais canais já atingiram o intervalo de coleta.
 3. As mensagens novas são serializadas com conteúdo, anexos, reações e metadados básicos.
 4. O bot cria um registro em `ai_analysis_batch` e envia o payload para a fila `ai-analysis-collection`.
-5. O worker busca o job, marca o batch como em processamento e, no estado atual, apenas imprime os conteúdos coletados.
+5. O worker busca as regras vinculadas ao canal do batch e chama o provedor/modelo ativo.
 6. Ao concluir, o worker marca o batch como processado e avança `last_message_at` do canal.
 
 ## Arquitetura
@@ -61,16 +62,19 @@ O runtime é dividido em três partes:
 
 ### Grupo `/ai_analysis`
 
-- `/ai_analysis watch_channel`
-- `/ai_analysis set_interval`
-- `/ai_analysis unwatch_channel`
-- `/ai_analysis set_log_channel`
-- `/ai_analysis list_log_channels`
-- `/ai_analysis remove_log_channel`
+- `/ai_analysis channel_watch`
+- `/ai_analysis channel_interval`
+- `/ai_analysis channel_unwatch`
+- `/ai_analysis channel_rules_list`
+- `/ai_analysis channel_rule_add`
+- `/ai_analysis channel_rule_remove`
+- `/ai_analysis log_channel_add`
+- `/ai_analysis log_channels_list`
+- `/ai_analysis log_channel_remove`
 - `/ai_analysis settings`
-- `/ai_analysis add_rule`
-- `/ai_analysis list_rules`
-- `/ai_analysis remove_rule`
+- `/ai_analysis rule_add`
+- `/ai_analysis rules_list`
+- `/ai_analysis rule_remove`
 
 ### Grupo `/queue`
 
@@ -180,6 +184,7 @@ Tabelas principais:
 
 - `guild`
 - `ai_analysis_channel_config`
+- `ai_analysis_channel_rule`
 - `ai_analysis_log_channel_config`
 - `ai_analysis_provider_config`
 - `ai_analysis_model_config`
@@ -201,8 +206,7 @@ O schema e os indices sao aplicados no startup a partir de `database/schemas/tab
 
 ## Estado atual e limitações
 
-- O worker ainda não chama nenhum provedor de IA; ele só registra o ciclo do batch e imprime os conteúdos coletados.
-- As configurações de providers, modelos e regras já são persistidas, mas ainda não dirigem decisões automatizadas de moderação.
+- As configurações de providers, modelos e regras já são persistidas e usadas na análise, mas as ações de moderação ainda não são materializadas automaticamente.
 - Existe mapeamento de `GUILD_ID` no `.env.example`, porém essa variável não participa do runtime atual.
 - A porta `8080` no serviço `bot` parece reservada para uso futuro.
 
@@ -225,7 +229,5 @@ O schema e os indices sao aplicados no startup a partir de `database/schemas/tab
 
 ## Próximos passos naturais
 
-- Integrar o worker com o provider/modelo ativo configurado em `ai_analysis_model_config`.
-- Aplicar `ai_analysis_rule_config` ao resultado da análise.
 - Enviar eventos para os canais de log configurados.
 - Materializar ações de moderação (`notification`, `mute`, `kick`, `ban`, etc.) com trilha de auditoria.

@@ -77,6 +77,21 @@ CREATE TABLE IF NOT EXISTS ai_analysis_rule_config (
     FOREIGN KEY (guild_id) REFERENCES guild(id) ON DELETE CASCADE
 );
 
+CREATE TABLE IF NOT EXISTS ai_analysis_channel_rule (
+    id BIGSERIAL PRIMARY KEY,
+    guild_id BIGINT NOT NULL,
+    channel_id BIGINT NOT NULL,
+    rule_id BIGINT NOT NULL,
+    is_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+    deleted_at TIMESTAMPTZ NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(id, guild_id),
+    FOREIGN KEY (guild_id) REFERENCES guild(id) ON DELETE CASCADE,
+    FOREIGN KEY (guild_id, channel_id) REFERENCES ai_analysis_channel_config(guild_id, channel_id) ON DELETE CASCADE,
+    FOREIGN KEY (rule_id, guild_id) REFERENCES ai_analysis_rule_config(id, guild_id) ON DELETE CASCADE
+);
+
 CREATE TABLE IF NOT EXISTS ai_analysis_action_config (
     id BIGSERIAL PRIMARY KEY,
     guild_id BIGINT NOT NULL,
@@ -190,6 +205,12 @@ CREATE INDEX IF NOT EXISTS idx_ai_analysis_batch_source_batch_id
 CREATE INDEX IF NOT EXISTS idx_ai_analysis_channel_config_guild_id_channel_id
     ON ai_analysis_channel_config (guild_id, channel_id);
 
+CREATE INDEX IF NOT EXISTS idx_ai_analysis_channel_rule_guild_channel
+    ON ai_analysis_channel_rule (guild_id, channel_id);
+
+CREATE INDEX IF NOT EXISTS idx_ai_analysis_channel_rule_guild_rule
+    ON ai_analysis_channel_rule (guild_id, rule_id);
+
 CREATE INDEX IF NOT EXISTS idx_ai_analysis_action_config_guild_id
     ON ai_analysis_action_config (guild_id);
 
@@ -205,6 +226,10 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_ai_analysis_rule_action_active_action
 
 CREATE UNIQUE INDEX IF NOT EXISTS uq_ai_analysis_rule_action_active_order
     ON ai_analysis_rule_action (guild_id, rule_id, execution_order)
+    WHERE deleted_at IS NULL;
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_ai_analysis_channel_rule_active
+    ON ai_analysis_channel_rule (guild_id, channel_id, rule_id)
     WHERE deleted_at IS NULL;
 
 CREATE UNIQUE INDEX IF NOT EXISTS uq_ai_analysis_action_config_active_name

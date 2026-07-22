@@ -9,6 +9,7 @@ from bot_discord.features.ai_analysis.application.dto import (
 from domain.models import (
     AIAnalysisActionConfig,
     AIAnalysisChannelConfig,
+    AIAnalysisChannelRuleConfig,
     AIAnalysisLogChannelConfig,
     AIAnalysisProviderConfig,
     AIAnalysisModelConfig,
@@ -28,6 +29,7 @@ class AIAnalysisSetupService:
     async def get_status(self, guild_id: int) -> AIAnalysisSetupStatus:
         guild = await self.repository.guilds.get_guild(guild_id)
         channel_configs = await self.repository.channels.list_channel_configs(guild_id)
+        channel_rule_links = await self.repository.channels.list_channel_rule_configs(guild_id)
         model_configs = await self.repository.providers.list_model_configs(guild_id)
         enabled_model = await self.repository.providers.get_enabled_model_config(guild_id)
         rules = await self.repository.rules.list_rules(guild_id)
@@ -37,6 +39,7 @@ class AIAnalysisSetupService:
             guild_enabled=guild.is_enabled if guild is not None else False,
             ai_analysis_enabled=guild.ai_analysis_enabled if guild is not None else False,
             watched_channels_count=len(channel_configs),
+            channel_rule_links_count=len(channel_rule_links),
             models_count=len(model_configs),
             enabled_models_count=1 if enabled_model is not None else 0,
             rules_count=len(rules),
@@ -96,19 +99,6 @@ class AIAnalysisSetupService:
         return SetupMutationGuard(allowed=True)
 
     async def can_remove_rule(self, guild_id: int, rule_id: int) -> SetupMutationGuard:
-        status = await self.get_status(guild_id)
-        if not status.is_service_active:
-            return SetupMutationGuard(allowed=True)
-
-        rules = await self.repository.rules.list_rules(guild_id)
-        if len(rules) <= 1 and any(rule.id == rule_id for rule in rules):
-            return SetupMutationGuard(
-                allowed=False,
-                message=(
-                    "Nao e permitido remover a ultima regra configurada."
-                    "Crie outra regra antes para manter a analise operacional ou desative o serviço no /ai_analysis settings."
-                ),
-            )
         return SetupMutationGuard(allowed=True)
 
 
@@ -186,10 +176,16 @@ class AIAnalysisConfigurationService:
         guild_id: int,
         channel_id: int,
         collection_minutes: int,
+        rule_ids: list[int] | None = None,
         config_id: int | None = None,
         last_message_at: datetime | None = None,
     ) -> AIAnalysisChannelConfig:
-        return await self.repository.channels.upsert_channel_config(
+        validated_rule_ids = (
+            await self._validate_channel_rule_ids(guild_id, rule_ids)
+            if rule_ids is not None
+            else None
+        )
+        config = await self.repository.channels.upsert_channel_config(
             AIAnalysisChannelConfig(
                 id=config_id,
                 guild_id=guild_id,
@@ -198,6 +194,13 @@ class AIAnalysisConfigurationService:
                 last_message_at=last_message_at or datetime.now(UTC),
             )
         )
+        if validated_rule_ids is not None:
+            await self.repository.channels.replace_channel_rules(
+                guild_id=guild_id,
+                channel_id=channel_id,
+                rule_ids=validated_rule_ids,
+            )
+        return config
 
     async def set_channel_interval(
         self,
@@ -225,6 +228,86 @@ class AIAnalysisConfigurationService:
         channel_id: int,
     ) -> None:
         await self.repository.channels.soft_delete_channel_config(guild_id, channel_id)
+
+    async def list_channel_rule_configs(
+        self,
+        guild_id: int,
+        channel_id: int | None = None,
+        rule_id: int | None = None,
+    ) -> list[AIAnalysisChannelRuleConfig]:
+        return await self.repository.channels.list_channel_rule_configs(
+            guild_id,
+            channel_id,
+            rule_id,
+        )
+
+    async def list_rule_ids_for_channel(self, guild_id: int, channel_id: int) -> list[int]:
+        return await self.repository.channels.list_rule_ids_for_channel(guild_id, channel_id)
+
+    async def _validate_channel_rule_ids(self, guild_id: int, rule_ids: list[int]) -> list[int]:
+        if not rule_ids:
+            raise ValueError("Selecione ao menos uma regra para monitorar o canal.")
+
+        unique_rule_ids = list(dict.fromkeys(rule_ids))
+        rules_by_id = {
+            rule.id: rule
+            for rule in await self.list_rules(guild_id)
+            if rule.id is not None
+        }
+        missing_rule_ids = [rule_id for rule_id in unique_rule_ids if rule_id not in rules_by_id]
+        if missing_rule_ids:
+            formatted = ", ".join(str(rule_id) for rule_id in missing_rule_ids)
+            raise LookupError(f"Regra(s) nao encontrada(s) nesta guild: {formatted}.")
+        return unique_rule_ids
+
+    async def replace_channel_rules(
+        self,
+        *,
+        guild_id: int,
+        channel_id: int,
+        rule_ids: list[int],
+    ) -> list[AIAnalysisChannelRuleConfig]:
+        channel = await self.get_channel_config(guild_id, channel_id)
+        if channel is None:
+            raise LookupError("O canal informado nao esta monitorado nesta guild.")
+
+        unique_rule_ids = await self._validate_channel_rule_ids(guild_id, rule_ids)
+
+        return await self.repository.channels.replace_channel_rules(
+            guild_id=guild_id,
+            channel_id=channel_id,
+            rule_ids=unique_rule_ids,
+        )
+
+    async def add_rule_to_channel(
+        self,
+        *,
+        guild_id: int,
+        channel_id: int,
+        rule_id: int,
+    ) -> AIAnalysisChannelRuleConfig:
+        existing_rule_ids = await self.list_rule_ids_for_channel(guild_id, channel_id)
+        created = await self.replace_channel_rules(
+            guild_id=guild_id,
+            channel_id=channel_id,
+            rule_ids=[*existing_rule_ids, rule_id],
+        )
+        return created[-1]
+
+    async def remove_rule_from_channel(
+        self,
+        *,
+        guild_id: int,
+        channel_id: int,
+        rule_id: int,
+    ) -> None:
+        await self.repository.channels.soft_delete_channel_rule_config(
+            guild_id,
+            channel_id,
+            rule_id,
+        )
+        if not await self.repository.channels.list_rule_ids_for_channel(guild_id, channel_id):
+            await self.remove_channel_config(guild_id, channel_id)
 
     async def remove_channel_config_checked(
         self,
@@ -422,6 +505,14 @@ class AIAnalysisConfigurationService:
     async def list_rules_with_actions(self, guild_id: int) -> list[AIAnalysisRuleWithActions]:
         return await self.repository.actions.list_rules_with_actions(guild_id)
 
+    async def list_rules_with_actions_for_channel(
+        self,
+        guild_id: int,
+        channel_id: int,
+    ) -> list[AIAnalysisRuleWithActions]:
+        rule_ids = await self.repository.channels.list_rule_ids_for_channel(guild_id, channel_id)
+        return await self.repository.actions.list_rules_with_actions_by_ids(guild_id, rule_ids)
+
     async def get_rule(self, rule_id: int) -> AIAnalysisRuleConfig | None:
         return await self.repository.rules.get_rule(rule_id)
 
@@ -455,7 +546,19 @@ class AIAnalysisConfigurationService:
         guard = await self.setup_service.can_remove_rule(guild_id, rule_id)
         if not guard.allowed:
             return guard
+        affected_channel_ids = await self.repository.channels.list_channel_ids_for_rule(
+            guild_id,
+            rule_id,
+        )
         await self.remove_rule(rule_id)
+        await self.repository.channels.soft_delete_channel_rules_for_rule(guild_id, rule_id)
+        for channel_id in affected_channel_ids:
+            remaining_rule_ids = await self.repository.channels.list_rule_ids_for_channel(
+                guild_id,
+                channel_id,
+            )
+            if not remaining_rule_ids:
+                await self.remove_channel_config(guild_id, channel_id)
         return SetupMutationGuard(allowed=True)
 
     async def list_actions(self, guild_id: int) -> list[AIAnalysisActionConfig]:
@@ -702,15 +805,25 @@ class AIAnalysisConfigurationService:
     async def get_settings_snapshot(self, guild_id: int) -> AIAnalysisSettingsSnapshot:
         guild = await self.repository.guilds.get_guild(guild_id)
         channel_configs = await self.list_channel_configs(guild_id)
+        channel_rule_links = await self.list_channel_rule_configs(guild_id)
         log_configs = await self.list_log_channel_configs(guild_id)
         model_configs = await self.list_model_configs(guild_id)
         rules = await self.list_rules(guild_id)
         actions = await self.list_actions(guild_id)
         setup_status = await self.get_setup_status(guild_id)
 
+        rules_by_id = {rule.id: rule for rule in rules if rule.id is not None}
+        rule_labels_by_channel: dict[int, list[str]] = {}
+        for link in channel_rule_links:
+            rule = rules_by_id.get(link.rule_id)
+            label = f"{rule.rule_type}/{rule.severity}" if rule is not None else str(link.rule_id)
+            rule_labels_by_channel.setdefault(link.channel_id, []).append(label)
         watched_channels = _truncate_list(
             [
-                f"<#{config.channel_id}> ({config.collection_minutes}m)"
+                (
+                    f"<#{config.channel_id}> ({config.collection_minutes}m) | "
+                    f"regras: {', '.join(rule_labels_by_channel.get(config.channel_id, [])) or 'nenhuma'}"
+                )
                 for config in channel_configs
             ]
         )
@@ -739,9 +852,9 @@ class AIAnalysisConfigurationService:
 
         next_steps = setup_status.missing_steps or ["Nenhuma pendencia obrigatoria."]
         checklist_lines = [
+            f"[{'x' if setup_status.has_rules else ' '}] Regra cadastrada",
             f"[{'x' if setup_status.has_watched_channel else ' '}] Canal monitorado",
             f"[{'x' if setup_status.has_enabled_model else ' '}] Modelo ativo",
-            f"[{'x' if setup_status.has_rules else ' '}] Regra cadastrada",
         ]
 
         return AIAnalysisSettingsSnapshot(
@@ -756,6 +869,7 @@ class AIAnalysisConfigurationService:
             setup_summary=(
                 f"Obrigatorio concluido: {setup_status.progress_label} | "
                 f"canais={setup_status.watched_channels_count} | "
+                f"vinculos canal-regra={setup_status.channel_rule_links_count} | "
                 f"modelos={setup_status.models_count} "
                 f"(ativos={setup_status.enabled_models_count}) | "
                 f"regras={setup_status.rules_count}"

@@ -49,8 +49,10 @@ class ManagedView(discord.ui.View):
         self.guild_id = guild_id
         self.settings_view = settings_view
         self.message: discord.Message | None = None
+        self.discord_guild: discord.Guild | None = None
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        self.discord_guild = interaction.guild
         if interaction.user.id != self.author_id:
             await safe_send_message(
                 self._interaction_scope,
@@ -74,6 +76,7 @@ class ManagedView(discord.ui.View):
         *,
         embed: discord.Embed,
     ) -> None:
+        self.discord_guild = interaction.guild
         sent = await safe_send_message(
             self._interaction_scope,
             interaction,
@@ -92,79 +95,6 @@ class ManagedView(discord.ui.View):
 
     async def build_embed(self) -> discord.Embed:
         raise NotImplementedError
-
-
-class ChannelWatchModal(discord.ui.Modal, title="Configurar canal monitorado"):
-    minutes = discord.ui.TextInput(
-        label="Intervalo em minutos",
-        min_length=1,
-        max_length=3,
-        placeholder="Ex.: 5",
-    )
-
-    def __init__(
-        self,
-        *,
-        channel_id: int,
-        guild_id: int,
-        service: AIAnalysisConfigurationService,
-        settings_view: "AIAnalysisSettingsView",
-        author_id: int,
-        existing_minutes: int | None = None,
-        panel_view: ManagedView | None = None,
-    ) -> None:
-        super().__init__()
-        self.channel_id = channel_id
-        self.guild_id = guild_id
-        self.service = service
-        self.settings_view = settings_view
-        self.author_id = author_id
-        self.panel_view = panel_view
-        if existing_minutes is not None:
-            self.minutes.default = str(existing_minutes)
-
-    async def on_submit(self, interaction: discord.Interaction) -> None:
-        if interaction.user.id != self.author_id:
-            await interaction.response.send_message(
-                "Apenas quem executou o comando pode usar este modal.",
-                ephemeral=True,
-            )
-            return
-
-        try:
-            minutes = int(str(self.minutes))
-        except ValueError:
-            await interaction.response.send_message(
-                "Informe um numero inteiro entre 1 e 120.",
-                ephemeral=True,
-            )
-            return
-
-        if minutes < 1 or minutes > 120:
-            await interaction.response.send_message(
-                "O intervalo deve estar entre 1 e 120 minutos.",
-                ephemeral=True,
-            )
-            return
-
-        if not await safe_defer(AI_ANALYSIS_SETTINGS_SCOPE, interaction, ephemeral=True, thinking=True):
-            return
-
-        config = await self.service.set_channel_interval(
-            guild_id=self.guild_id,
-            channel_id=self.channel_id,
-            collection_minutes=minutes,
-        )
-
-        await self.settings_view.refresh_message()
-        if self.panel_view is not None:
-            await self.panel_view._refresh_message()
-        await safe_followup_send(
-            AI_ANALYSIS_SETTINGS_SCOPE,
-            interaction,
-            f"Canal <#{config.channel_id}> configurado para coleta a cada {config.collection_minutes} minuto(s).",
-            ephemeral=True,
-        )
 
 
 class ProviderCreateModal(discord.ui.Modal, title="Cadastrar provider de IA"):
@@ -728,37 +658,6 @@ class RuleConfigModal(discord.ui.Modal, title="Configurar regra de analise"):
         )
 
 
-class WatchChannelSelect(discord.ui.ChannelSelect["ChannelCreateView"]):
-    def __init__(self) -> None:
-        super().__init__(
-            channel_types=[discord.ChannelType.text],
-            placeholder="Selecione um canal do Discord para cadastrar",
-            min_values=1,
-            max_values=1,
-        )
-
-    async def callback(self, interaction: discord.Interaction) -> None:
-        channel = self.values[0]
-        existing = await self.view.service.get_channel_config(self.view.guild_id, channel.id)
-        if existing is not None:
-            await interaction.response.send_message(
-                "Este canal ja esta monitorado. Use a opcao Atualizar para editar o intervalo.",
-                ephemeral=True,
-            )
-            return
-
-        await interaction.response.send_modal(
-            ChannelWatchModal(
-                channel_id=channel.id,
-                guild_id=self.view.guild_id,
-                service=self.view.service,
-                settings_view=self.view.settings_view,
-                author_id=self.view.author_id,
-                panel_view=self.view,
-            )
-        )
-
-
 class ExistingWatchedChannelSelect(discord.ui.Select["ChannelActionView"]):
     def __init__(self, options: list[discord.SelectOption]) -> None:
         super().__init__(
@@ -934,22 +833,386 @@ class ExistingRuleActionSelect(discord.ui.Select["RuleActionLinkRemoveView"]):
         )
 
 
-def _build_watched_channel_lines(configs: list[AIAnalysisChannelConfig]) -> list[str]:
+class ChannelEditorChannelSelect(discord.ui.ChannelSelect["ChannelEditorView"]):
+    def __init__(self) -> None:
+        super().__init__(
+            channel_types=[discord.ChannelType.text],
+            placeholder="Selecione ou digite o nome do canal",
+            min_values=1,
+            max_values=1,
+            row=0,
+        )
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        channel = self.values[0]
+        existing = await self.view.service.get_channel_config(self.view.guild_id, channel.id)
+        if existing is not None and self.view.original_channel_id is None:
+            await interaction.response.send_message(
+                "Este canal ja esta monitorado. Use a opcao Atualizar para editar intervalo e regras.",
+                ephemeral=True,
+            )
+            return
+
+        self.view.selected_channel_id = channel.id
+        await safe_refresh_view(
+            self.view._interaction_scope,
+            interaction,
+            self.view,
+            embed=await self.view.build_embed(),
+        )
+
+
+class ChannelEditorRuleSelect(discord.ui.Select["ChannelEditorView"]):
+    def __init__(
+        self,
+        options: list[discord.SelectOption],
+        *,
+        max_values: int,
+    ) -> None:
+        super().__init__(
+            placeholder="Marque/desmarque regras desta pagina",
+            options=options,
+            min_values=0,
+            max_values=max_values,
+            row=1,
+        )
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        page_rule_ids = {rule.id for rule in self.view.current_page_rules if rule.id is not None}
+        self.view.selected_rule_ids.difference_update(page_rule_ids)
+        self.view.selected_rule_ids.update(int(value) for value in self.values)
+        await safe_refresh_view(
+            self.view._interaction_scope,
+            interaction,
+            self.view,
+            embed=await self.view.build_embed(),
+        )
+
+
+class ChannelIntervalModal(discord.ui.Modal, title="Editar intervalo do canal"):
+    minutes = discord.ui.TextInput(
+        label="Intervalo em minutos",
+        min_length=1,
+        max_length=3,
+        placeholder="Ex.: 5",
+    )
+
+    def __init__(self, view: "ChannelEditorView") -> None:
+        super().__init__()
+        self.view = view
+        self.minutes.default = str(view.collection_minutes)
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        if interaction.user.id != self.view.author_id:
+            await interaction.response.send_message(
+                "Apenas quem executou o comando pode usar este modal.",
+                ephemeral=True,
+            )
+            return
+
+        try:
+            minutes = int(str(self.minutes))
+        except ValueError:
+            await interaction.response.send_message(
+                "Informe um numero inteiro entre 1 e 120.",
+                ephemeral=True,
+            )
+            return
+
+        if minutes < 1 or minutes > 120:
+            await interaction.response.send_message(
+                "O intervalo deve estar entre 1 e 120 minutos.",
+                ephemeral=True,
+            )
+            return
+
+        self.view.collection_minutes = minutes
+        await safe_refresh_view(
+            self.view._interaction_scope,
+            interaction,
+            self.view,
+            embed=await self.view.build_embed(),
+        )
+
+
+def _resolve_text_channel(
+    guild: discord.Guild | None,
+    channel_id: int,
+) -> discord.TextChannel | None:
+    if guild is None:
+        return None
+    channel = guild.get_channel(channel_id)
+    return channel if isinstance(channel, discord.TextChannel) else None
+
+
+def _format_channel_category(channel: discord.TextChannel | None) -> str:
+    if channel is None:
+        return "categoria desconhecida"
+    return channel.category.name if channel.category is not None else "sem categoria"
+
+
+def _format_channel_option_label(config: AIAnalysisChannelConfig, guild: discord.Guild | None) -> str:
+    channel = _resolve_text_channel(guild, config.channel_id)
+    if channel is None:
+        return f"#{config.channel_id} | {config.collection_minutes}m"
+    return _truncate_component_text(
+        f"{_format_channel_category(channel)} / #{channel.name} | {config.collection_minutes}m"
+    )
+
+
+def _build_watched_channel_lines(
+    configs: list[AIAnalysisChannelConfig],
+    guild: discord.Guild | None = None,
+) -> list[str]:
     return [
-        f"<#{config.channel_id}> | intervalo `{config.collection_minutes}m`"
+        (
+            f"<#{config.channel_id}> | categoria `{_format_channel_category(_resolve_text_channel(guild, config.channel_id))}` "
+            f"| intervalo `{config.collection_minutes}m`"
+        )
         for config in configs
     ]
 
 
-def _build_existing_channel_options(configs: list[AIAnalysisChannelConfig]) -> list[discord.SelectOption]:
+def _build_existing_channel_options(
+    configs: list[AIAnalysisChannelConfig],
+    guild: discord.Guild | None = None,
+) -> list[discord.SelectOption]:
     return [
         discord.SelectOption(
-            label=f"#{config.channel_id} | {config.collection_minutes}m",
+            label=_format_channel_option_label(config, guild),
             value=str(config.channel_id),
-            description=f"Canal {config.channel_id}",
+            description=_truncate_component_text(
+                f"Categoria: {_format_channel_category(_resolve_text_channel(guild, config.channel_id))}"
+            ),
         )
         for config in configs[:25]
     ]
+
+
+class ChannelEditorView(ManagedView):
+    _interaction_scope = "ai_analysis.settings.channels"
+
+    def __init__(
+        self,
+        *,
+        author_id: int,
+        service: AIAnalysisConfigurationService,
+        guild_id: int,
+        settings_view: "AIAnalysisSettingsView",
+        rules: list[AIAnalysisRuleConfig],
+        original_channel_id: int | None = None,
+        collection_minutes: int = 5,
+        selected_rule_ids: set[int] | None = None,
+    ) -> None:
+        super().__init__(
+            author_id=author_id,
+            service=service,
+            guild_id=guild_id,
+            settings_view=settings_view,
+        )
+        self.rules = [rule for rule in rules if rule.id is not None]
+        self.original_channel_id = original_channel_id
+        self.selected_channel_id = original_channel_id
+        self.collection_minutes = collection_minutes
+        self.selected_rule_ids = selected_rule_ids or set()
+        self.rule_page = 0
+        self.rule_pages_count = max(1, (len(self.rules) + 24) // 25)
+        self.current_page_rules: list[AIAnalysisRuleConfig] = []
+        self.channel_select: ChannelEditorChannelSelect | None = None
+        self.rule_select: ChannelEditorRuleSelect | None = None
+        if self.original_channel_id is None:
+            self.channel_select = ChannelEditorChannelSelect()
+            self.add_item(self.channel_select)
+        self._hydrate_rule_select()
+
+    def _hydrate_rule_select(self) -> None:
+        if self.rule_select is not None:
+            self.remove_item(self.rule_select)
+            self.rule_select = None
+
+        self.rule_pages_count = max(1, (len(self.rules) + 24) // 25)
+        self.rule_page = min(self.rule_page, self.rule_pages_count - 1)
+        start = self.rule_page * 25
+        self.current_page_rules = self.rules[start : start + 25]
+        if not self.current_page_rules:
+            self.previous_rule_page_button.disabled = True
+            self.next_rule_page_button.disabled = True
+            return
+
+        options = [
+            discord.SelectOption(
+                label=_truncate_component_text(f"{rule.id} - {rule.rule_type}/{rule.severity}"),
+                value=str(rule.id),
+                description=_truncate_component_text(rule.violation_description),
+                default=rule.id in self.selected_rule_ids,
+            )
+            for rule in self.current_page_rules
+            if rule.id is not None
+        ]
+        self.rule_select = ChannelEditorRuleSelect(options, max_values=len(options))
+        self.add_item(self.rule_select)
+        self.previous_rule_page_button.disabled = self.rule_page <= 0
+        self.next_rule_page_button.disabled = self.rule_page >= self.rule_pages_count - 1
+
+    def _selected_channel_value(self) -> str:
+        if self.selected_channel_id is None:
+            return "Nenhum canal selecionado."
+        channel = _resolve_text_channel(self.discord_guild, self.selected_channel_id)
+        if channel is None:
+            return f"<#{self.selected_channel_id}>"
+        return f"<#{channel.id}> | categoria `{_format_channel_category(channel)}`"
+
+    def _selected_rule_lines(self) -> list[str]:
+        rules_by_id = {rule.id: rule for rule in self.rules if rule.id is not None}
+        lines: list[str] = []
+        for rule_id in sorted(self.selected_rule_ids):
+            rule = rules_by_id.get(rule_id)
+            if rule is None:
+                lines.append(f"`{rule_id}`")
+            else:
+                lines.append(f"`{rule.id}` {rule.rule_type}/{rule.severity}")
+        return lines
+
+    async def build_embed(self) -> discord.Embed:
+        self._hydrate_rule_select()
+        action = "Atualizar" if self.original_channel_id is not None else "Cadastrar"
+        embed = discord.Embed(
+            title=f"{action} canal monitorado",
+            description="Selecione o canal, ajuste o intervalo e marque as regras. A selecao de regras e preservada ao trocar de pagina.",
+            colour=discord.Colour.blurple(),
+        )
+        embed.add_field(name="Canal", value=self._selected_channel_value(), inline=False)
+        embed.add_field(name="Intervalo", value=f"`{self.collection_minutes}m`", inline=True)
+        embed.add_field(
+            name="Pagina de regras",
+            value=f"`{self.rule_page + 1}/{self.rule_pages_count}`",
+            inline=True,
+        )
+        embed.add_field(
+            name="Regras selecionadas",
+            value=_build_embed_field_value(
+                self._selected_rule_lines(),
+                empty_message="Nenhuma regra selecionada.",
+            ),
+            inline=False,
+        )
+        return embed
+
+    @discord.ui.button(label="Intervalo", style=discord.ButtonStyle.secondary, row=2)
+    async def interval_button(
+        self,
+        interaction: discord.Interaction,
+        button: discord.ui.Button,
+    ) -> None:
+        await interaction.response.send_modal(ChannelIntervalModal(self))
+
+    @discord.ui.button(label="Anterior", style=discord.ButtonStyle.secondary, row=2)
+    async def previous_rule_page_button(
+        self,
+        interaction: discord.Interaction,
+        button: discord.ui.Button,
+    ) -> None:
+        self.rule_page = max(0, self.rule_page - 1)
+        await safe_refresh_view(
+            self._interaction_scope,
+            interaction,
+            self,
+            embed=await self.build_embed(),
+        )
+
+    @discord.ui.button(label="Proxima", style=discord.ButtonStyle.secondary, row=2)
+    async def next_rule_page_button(
+        self,
+        interaction: discord.Interaction,
+        button: discord.ui.Button,
+    ) -> None:
+        self.rule_page = min(self.rule_pages_count - 1, self.rule_page + 1)
+        await safe_refresh_view(
+            self._interaction_scope,
+            interaction,
+            self,
+            embed=await self.build_embed(),
+        )
+
+    @discord.ui.button(label="Salvar", style=discord.ButtonStyle.success, row=3)
+    async def save_button(
+        self,
+        interaction: discord.Interaction,
+        button: discord.ui.Button,
+    ) -> None:
+        if self.selected_channel_id is None:
+            await interaction.response.send_message(
+                "Selecione um canal antes de salvar.",
+                ephemeral=True,
+            )
+            return
+        if not self.selected_rule_ids:
+            await interaction.response.send_message(
+                "Selecione ao menos uma regra antes de salvar.",
+                ephemeral=True,
+            )
+            return
+
+        if self.original_channel_id is None:
+            existing = await self.service.get_channel_config(self.guild_id, self.selected_channel_id)
+            if existing is not None:
+                await interaction.response.send_message(
+                    "Este canal ja esta monitorado. Use a opcao Atualizar para editar intervalo e regras.",
+                    ephemeral=True,
+                )
+                return
+
+        if not await safe_defer(self._interaction_scope, interaction, ephemeral=True, thinking=True):
+            return
+
+        try:
+            config = await self.service.upsert_channel_config(
+                guild_id=self.guild_id,
+                channel_id=self.selected_channel_id,
+                collection_minutes=self.collection_minutes,
+                rule_ids=sorted(self.selected_rule_ids),
+            )
+        except (LookupError, ValueError) as exc:
+            await safe_followup_send(
+                self._interaction_scope,
+                interaction,
+                str(exc),
+                ephemeral=True,
+            )
+            return
+
+        await self.settings_view.refresh_message()
+        await self._go_back(interaction)
+        await safe_followup_send(
+            self._interaction_scope,
+            interaction,
+            f"Canal <#{config.channel_id}> salvo com {len(self.selected_rule_ids)} regra(s).",
+            ephemeral=True,
+        )
+
+    async def _go_back(self, interaction: discord.Interaction) -> None:
+        view = ChannelManagementView(
+            author_id=self.author_id,
+            service=self.service,
+            guild_id=self.guild_id,
+            settings_view=self.settings_view,
+        )
+        view.message = self.message or interaction.message
+        view.discord_guild = interaction.guild
+        await safe_refresh_view(
+            self._interaction_scope,
+            interaction,
+            view,
+            embed=await view.build_embed(),
+        )
+
+    @discord.ui.button(label="Voltar", style=discord.ButtonStyle.secondary, row=3)
+    async def back_button(
+        self,
+        interaction: discord.Interaction,
+        button: discord.ui.Button,
+    ) -> None:
+        await self._go_back(interaction)
 
 
 class ChannelManagementView(ManagedView):
@@ -976,6 +1239,7 @@ class ChannelManagementView(ManagedView):
         view: ManagedView,
     ) -> None:
         view.message = self.message or interaction.message
+        view.discord_guild = interaction.guild
         await safe_refresh_view(
             self._interaction_scope,
             interaction,
@@ -985,7 +1249,7 @@ class ChannelManagementView(ManagedView):
 
     async def build_embed(self) -> discord.Embed:
         configs = await self.service.list_channel_configs(self.guild_id)
-        watched_lines = _build_watched_channel_lines(configs)
+        watched_lines = _build_watched_channel_lines(configs, self.discord_guild)
         embed = discord.Embed(
             title="Configurar canais monitorados",
             description="Escolha a acao que deseja executar para os canais monitorados.",
@@ -1004,14 +1268,28 @@ class ChannelManagementView(ManagedView):
         interaction: discord.Interaction,
         button: discord.ui.Button,
     ) -> None:
-        await self._replace_with(
+        rules = await self.service.list_rules(self.guild_id)
+        if not rules:
+            await interaction.response.send_message(
+                "Crie ao menos uma regra antes de cadastrar um canal monitorado.",
+                ephemeral=True,
+            )
+            return
+
+        view = ChannelEditorView(
+            author_id=self.author_id,
+            service=self.service,
+            guild_id=self.guild_id,
+            settings_view=self.settings_view,
+            rules=rules,
+        )
+        view.message = self.message or interaction.message
+        view.discord_guild = interaction.guild
+        await safe_refresh_view(
+            self._interaction_scope,
             interaction,
-            ChannelCreateView(
-                author_id=self.author_id,
-                service=self.service,
-                guild_id=self.guild_id,
-                settings_view=self.settings_view,
-            ),
+            view,
+            embed=await view.build_embed(),
         )
 
     @discord.ui.button(label="Atualizar", style=discord.ButtonStyle.primary)
@@ -1058,6 +1336,7 @@ class ChannelSubView(ManagedView):
             settings_view=self.settings_view,
         )
         view.message = self.message or interaction.message
+        view.discord_guild = interaction.guild
         await safe_refresh_view(
             self._interaction_scope,
             interaction,
@@ -1072,39 +1351,6 @@ class ChannelSubView(ManagedView):
         button: discord.ui.Button,
     ) -> None:
         await self._go_back(interaction)
-
-
-class ChannelCreateView(ChannelSubView):
-    def __init__(
-        self,
-        *,
-        author_id: int,
-        service: AIAnalysisConfigurationService,
-        guild_id: int,
-        settings_view: "AIAnalysisSettingsView",
-    ) -> None:
-        super().__init__(
-            author_id=author_id,
-            service=service,
-            guild_id=guild_id,
-            settings_view=settings_view,
-        )
-        self.add_item(WatchChannelSelect())
-
-    async def build_embed(self) -> discord.Embed:
-        configs = await self.service.list_channel_configs(self.guild_id)
-        watched_lines = _build_watched_channel_lines(configs)
-        embed = discord.Embed(
-            title="Cadastrar canal monitorado",
-            description="Selecione um canal do Discord para cadastrar. Canais ja monitorados devem ser editados em Atualizar.",
-            colour=discord.Colour.green(),
-        )
-        embed.add_field(
-            name="Canais atuais",
-            value=_build_embed_field_value(watched_lines, empty_message="Nenhum canal monitorado."),
-            inline=False,
-        )
-        return embed
 
 
 class ChannelActionView(ChannelSubView):
@@ -1134,7 +1380,9 @@ class ChannelActionView(ChannelSubView):
         if not configs:
             return
 
-        self.existing_channel_select = ExistingWatchedChannelSelect(_build_existing_channel_options(configs))
+        self.existing_channel_select = ExistingWatchedChannelSelect(
+            _build_existing_channel_options(configs, self.discord_guild)
+        )
         self.add_item(self.existing_channel_select)
 
     def _selected_channel_value(self) -> str:
@@ -1151,7 +1399,7 @@ class ChannelActionView(ChannelSubView):
     ) -> discord.Embed:
         configs = await self.service.list_channel_configs(self.guild_id)
         self._hydrate_existing_channel_select(configs)
-        watched_lines = _build_watched_channel_lines(configs)
+        watched_lines = _build_watched_channel_lines(configs, self.discord_guild)
         embed = discord.Embed(
             title=title,
             description=description,
@@ -1174,11 +1422,11 @@ class ChannelUpdateView(ChannelActionView):
     async def build_embed(self) -> discord.Embed:
         return await self._build_action_embed(
             title="Atualizar canal monitorado",
-            description="Selecione um canal ja monitorado para editar o intervalo de coleta.",
+            description="Selecione um canal ja monitorado para editar intervalo e regras.",
             colour=discord.Colour.blurple(),
         )
 
-    @discord.ui.button(label="Editar intervalo", style=discord.ButtonStyle.primary, row=1)
+    @discord.ui.button(label="Editar canal", style=discord.ButtonStyle.primary, row=1)
     async def edit_button(
         self,
         interaction: discord.Interaction,
@@ -1202,16 +1450,35 @@ class ChannelUpdateView(ChannelActionView):
             )
             return
 
-        await interaction.response.send_modal(
-            ChannelWatchModal(
-                channel_id=existing.channel_id,
-                guild_id=self.guild_id,
-                service=self.service,
-                settings_view=self.settings_view,
-                author_id=self.author_id,
-                existing_minutes=existing.collection_minutes,
-                panel_view=self,
+        rules = await self.service.list_rules(self.guild_id)
+        if not rules:
+            await interaction.response.send_message(
+                "Crie ao menos uma regra antes de atualizar um canal monitorado.",
+                ephemeral=True,
             )
+            return
+        selected_rule_ids = await self.service.list_rule_ids_for_channel(
+            self.guild_id,
+            existing.channel_id,
+        )
+
+        view = ChannelEditorView(
+            author_id=self.author_id,
+            service=self.service,
+            guild_id=self.guild_id,
+            settings_view=self.settings_view,
+            rules=rules,
+            original_channel_id=existing.channel_id,
+            collection_minutes=existing.collection_minutes,
+            selected_rule_ids=set(selected_rule_ids),
+        )
+        view.message = self.message or interaction.message
+        view.discord_guild = interaction.guild
+        await safe_refresh_view(
+            self._interaction_scope,
+            interaction,
+            view,
+            embed=await view.build_embed(),
         )
 
 
@@ -2162,6 +2429,7 @@ class ActionManagementView(SectionSubView):
         view: ManagedView,
     ) -> None:
         view.message = self.message or interaction.message
+        view.discord_guild = interaction.guild
         await safe_refresh_view(
             self._interaction_scope,
             interaction,

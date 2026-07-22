@@ -156,6 +156,17 @@ class AIAnalysisCollectionTask(commands.Cog):
             if not is_ready:
                 continue
 
+            if not await self.repository.channels.list_rule_ids_for_channel(
+                config.guild_id,
+                config.channel_id,
+            ):
+                await _disable_channel_config(
+                    self.repository,
+                    config,
+                    reason="channel has no active AI analysis rules",
+                )
+                continue
+
             if await self.repository.batches.has_inflight_batch_for_channel(
                 config.guild_id,
                 config.channel_id,

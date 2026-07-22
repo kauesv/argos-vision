@@ -2,6 +2,7 @@ from domain.models import (
     AIAnalysisActionConfig,
     AIAnalysisRuleAction,
     AIAnalysisRuleActionConfig,
+    AIAnalysisRuleConfig,
     AIAnalysisRuleWithActions,
 )
 
@@ -368,6 +369,37 @@ class ActionRepository(BaseRepository):
         guild_id: int,
     ) -> list[AIAnalysisRuleWithActions]:
         rules = await RuleRepository(self._database).list_rules(guild_id)
+        return await self._attach_actions_to_rules(guild_id, rules)
+
+    async def list_rules_with_actions_by_ids(
+        self,
+        guild_id: int,
+        rule_ids: list[int],
+    ) -> list[AIAnalysisRuleWithActions]:
+        unique_rule_ids = list(dict.fromkeys(rule_ids))
+        if not unique_rule_ids:
+            return []
+
+        query = """
+            SELECT id, guild_id, rule_type, violation_description, severity, deleted_at, updated_at, created_at
+            FROM ai_analysis_rule_config
+            WHERE guild_id = ?
+                AND id = ANY(?)
+                AND deleted_at IS NULL
+            ORDER BY id
+        """
+        async with self._database.connect() as connection:
+            cursor = await connection.execute(query, (guild_id, unique_rule_ids))
+            rows = await cursor.fetchall()
+
+        rules = [RuleRepository._hydrate_rule_config(row) for row in rows]
+        return await self._attach_actions_to_rules(guild_id, rules)
+
+    async def _attach_actions_to_rules(
+        self,
+        guild_id: int,
+        rules: list[AIAnalysisRuleConfig],
+    ) -> list[AIAnalysisRuleWithActions]:
         rule_actions = await self.list_rule_actions(guild_id)
         actions_by_rule: dict[int, list[AIAnalysisRuleAction]] = {}
         for item in rule_actions:

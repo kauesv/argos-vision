@@ -50,8 +50,9 @@ class AIAnalysisResult(BaseModel):
     violations: list[AIAnalysisViolation] = Field(
         default_factory=list,
         description=(
-            "Deduplicated violations. At most one item per unique "
-            "(message_id, rule_id) pair."
+            "All deduplicated violations found across every configured rule "
+            "and every analyzed message. Include every clear matching "
+            "(message_id, rule_id) pair; do not stop after the first matching rule."
         ),
     )
 
@@ -120,6 +121,11 @@ and metadata. </rule>
 </step>
 
 <step>
+  Evaluate every message-rule pair independently. For each message, check all
+  configured rules from the input, even after one rule has already matched.
+</step>
+
+<step>
   Record a violation only when the available content provides clear and
   direct evidence that the specific message violates the specific rule.
 </step>
@@ -163,6 +169,12 @@ and metadata. </rule>
 <rule>
   A message may produce multiple violations only when it independently and
   clearly violates multiple configured rules.
+</rule>
+
+<rule>
+  Do not limit the response to the first matching rule, the highest-severity
+  rule, or one violation per message. Return one violation for every clear
+  configured-rule match.
 </rule>
 
 <rule>
@@ -234,6 +246,7 @@ Return an empty violations list when:
 <summary_requirements>
 The summary must briefly state:
 - how many messages were analyzed;
+- how many configured rules were evaluated;
 - how many violations were identified;
 - whether no clear configured-rule violation was found.
 
@@ -259,10 +272,12 @@ Before returning the result, verify internally that:
 2. every violation references an existing input message and author;
 3. copied rule fields exactly match the configured rule;
 4. copied message fields exactly match the input message;
-5. no message_id and rule_id pair is duplicated;
-6. every rationale is grounded in observable evidence;
-7. uncertain cases were excluded;
-8. the final object conforms to the structured output schema.
+5. every configured rule was evaluated against every message;
+6. no message_id and rule_id pair is duplicated;
+7. every clear violation for every configured rule was included;
+8. every rationale is grounded in observable evidence;
+9. uncertain cases were excluded;
+10. the final object conforms to the structured output schema.
 </final_validation>
 
 </system>
@@ -335,48 +350,85 @@ class AIAnalysisService:
         }
 
     @staticmethod
+    def _build_rule_payload(
+        rules: Sequence[AIAnalysisRuleWithActions],
+    ) -> list[dict[str, Any]]:
+        return [
+            {
+                "rule_id": rule.rule.id,
+                "rule_type": rule.rule.rule_type,
+                "violation_description": rule.rule.violation_description,
+                "severity": rule.rule.severity,
+                "actions": [
+                    {
+                        "rule_action_id": item.rule_action.id,
+                        "action_id": item.action.id,
+                        "name": item.action.name,
+                        "action_type": item.action.action_type,
+                        "execution_order": item.rule_action.execution_order,
+                    }
+                    for item in rule.actions
+                ],
+            }
+            for rule in rules
+        ]
+
+    @staticmethod
+    def _build_message_payload(
+        queue_payload: Mapping[str, Any],
+    ) -> list[dict[str, Any]]:
+        return [
+            {
+                "id": message.get("id"),
+                "author_id": message.get("author_id"),
+                "author": message.get("author"),
+                "content": message.get("content"),
+                "attachments": message.get("attachments", []),
+                "reactions": message.get("reactions", []),
+                "created_at": message.get("created_at"),
+                "edited_at": message.get("edited_at"),
+                "jump_url": message.get("jump_url"),
+            }
+            for message in queue_payload.get("messages", [])
+        ]
+
+    @staticmethod
+    def _build_message_rule_tasks(
+        messages: Sequence[Mapping[str, Any]],
+        rules: Sequence[AIAnalysisRuleWithActions],
+    ) -> list[dict[str, int | None]]:
+        return [
+            {
+                "message_id": message.get("id"),
+                "rule_id": rule.rule.id,
+            }
+            for message in messages
+            for rule in rules
+        ]
+
+    @staticmethod
     def _build_prompt(
         queue_payload: Mapping[str, Any],
         rules: Sequence[AIAnalysisRuleWithActions],
     ) -> str:
+        rule_payload = AIAnalysisService._build_rule_payload(rules)
+        message_payload = AIAnalysisService._build_message_payload(queue_payload)
+        message_rule_tasks = AIAnalysisService._build_message_rule_tasks(
+            message_payload,
+            rules,
+        )
         return json.dumps(
             {
+                "batch_id": queue_payload.get("batch_id"),
                 "guild_id": queue_payload.get("guild_id"),
                 "channel_id": queue_payload.get("channel_id"),
                 "collection_minutes": queue_payload.get("collection_minutes"),
-                "rules": [
-                    {
-                        "rule_id": rule.rule.id,
-                        "rule_type": rule.rule.rule_type,
-                        "violation_description": rule.rule.violation_description,
-                        "severity": rule.rule.severity,
-                        "actions": [
-                            {
-                                "rule_action_id": item.rule_action.id,
-                                "action_id": item.action.id,
-                                "name": item.action.name,
-                                "action_type": item.action.action_type,
-                                "execution_order": item.rule_action.execution_order,
-                            }
-                            for item in rule.actions
-                        ],
-                    }
-                    for rule in rules
-                ],
-                "messages": [
-                    {
-                        "id": message.get("id"),
-                        "author_id": message.get("author_id"),
-                        "author": message.get("author"),
-                        "content": message.get("content"),
-                        "attachments": message.get("attachments", []),
-                        "reactions": message.get("reactions", []),
-                        "created_at": message.get("created_at"),
-                        "edited_at": message.get("edited_at"),
-                        "jump_url": message.get("jump_url"),
-                    }
-                    for message in queue_payload.get("messages", [])
-                ],
+                "configured_rule_count": len(rule_payload),
+                "message_count": len(message_payload),
+                "message_rule_task_count": len(message_rule_tasks),
+                "rules": rule_payload,
+                "messages": message_payload,
+                "message_rule_tasks": message_rule_tasks,
             },
             ensure_ascii=False,
             indent=2,

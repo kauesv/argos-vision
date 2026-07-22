@@ -26,10 +26,27 @@ async def _process_ai_analysis_batch(batch_id: int, payload: dict[str, Any]) -> 
             if batch is None:
                 raise LookupError(f"Batch {batch_id} nao encontrado para processamento.")
 
-            # Obtem as regras com as acoes vinculadas
-            rules = await repository.actions.list_rules_with_actions(batch.guild_id)
+            # Obtem as regras vinculadas ao canal do batch com as acoes configuradas.
+            rule_ids = await repository.channels.list_rule_ids_for_channel(
+                batch.guild_id,
+                batch.channel_id,
+            )
+            rules = await repository.actions.list_rules_with_actions_by_ids(
+                batch.guild_id,
+                rule_ids,
+            )
             if not rules:
-                raise ValueError(f"Nenhuma regra de IA configurada para guild={batch.guild_id}.")
+                raise ValueError(
+                    "Nenhuma regra de IA configurada para "
+                    f"guild={batch.guild_id} channel={batch.channel_id}."
+                )
+
+            messages_count = len(payload_with_batch.get("messages", []))
+            print(
+                "[ai_analysis_worker] enviando batch para IA "
+                f"batch={batch_id} guild={batch.guild_id} channel={batch.channel_id} "
+                f"messages={messages_count} rules={len(rules)} rule_ids={rule_ids}"
+            )
 
             # Obtem o modelo ativo com os dados do provider.
             model_config = await repository.providers.get_enabled_model_config(batch.guild_id)
@@ -40,10 +57,15 @@ async def _process_ai_analysis_batch(batch_id: int, payload: dict[str, Any]) -> 
 
             ai_analysis_service = AIAnalysisService(model_config=model_config)
             result = await ai_analysis_service.ainvoke(payload_with_batch, rules)
+            violation_rule_ids = sorted(
+                {violation.rule_id for violation in result.violations}
+            )
 
             print(
                 "[ai_analysis_worker] resultado do agente "
-                f"batch={batch_id}: {result.model_dump_json(indent=2, ensure_ascii=False)}"
+                f"batch={batch_id} violations={len(result.violations)} "
+                f"violation_rule_ids={violation_rule_ids}: "
+                f"{result.model_dump_json(indent=2, ensure_ascii=False)}"
             )
 
             # ACTION

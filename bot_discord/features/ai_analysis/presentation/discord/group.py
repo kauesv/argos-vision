@@ -22,6 +22,24 @@ from bot_discord.integrations.discord.ui.pagination import (
 )
 
 
+def _parse_rule_ids(value: str) -> list[int]:
+    parts = [part.strip() for part in value.replace(";", ",").split(",")]
+    rule_ids: list[int] = []
+    for part in parts:
+        if not part:
+            continue
+        try:
+            rule_id = int(part)
+        except ValueError as exc:
+            raise ValueError("Informe IDs de regras separados por virgula. Ex.: 1,2,3.") from exc
+        if rule_id < 1:
+            raise ValueError("IDs de regras devem ser numeros positivos.")
+        rule_ids.append(rule_id)
+    if not rule_ids:
+        raise ValueError("Informe ao menos uma regra para monitorar o canal.")
+    return list(dict.fromkeys(rule_ids))
+
+
 @app_commands.guild_only()
 @app_commands.default_permissions(administrator=True)
 class AiAnalysisAdminGroup(BaseAdminGroup):
@@ -38,6 +56,9 @@ class AiAnalysisAdminGroup(BaseAdminGroup):
             "channel_watch",
             "channel_interval",
             "channel_unwatch",
+            "channel_rules_list",
+            "channel_rule_add",
+            "channel_rule_remove",
             "log_channel_add",
             "log_channels_list",
             "log_channel_remove",
@@ -74,21 +95,30 @@ class AiAnalysisAdminGroup(BaseAdminGroup):
         self,
         interaction: discord.Interaction,
         channel: discord.TextChannel,
+        rule_ids: app_commands.Range[str, 1, 200],
         minutes: app_commands.Range[int, 1, 120] = 5,
     ) -> None:
         if not await self._defer_ephemeral(interaction):
             return
         await self._ensure_guild(interaction)
 
-        config = await self.service.upsert_channel_config(
-            guild_id=interaction.guild_id,
-            channel_id=channel.id,
-            collection_minutes=minutes,
-        )
+        try:
+            parsed_rule_ids = _parse_rule_ids(rule_ids)
+            config = await self.service.upsert_channel_config(
+                guild_id=interaction.guild_id,
+                channel_id=channel.id,
+                collection_minutes=minutes,
+                rule_ids=parsed_rule_ids,
+            )
+        except (LookupError, ValueError) as exc:
+            await interaction.followup.send(str(exc), ephemeral=True)
+            return
 
+        formatted_rule_ids = ", ".join(f"`{rule_id}`" for rule_id in parsed_rule_ids)
         await interaction.followup.send(
             (
-                f"AI analysis enabled for {channel.mention} every {config.collection_minutes} minute(s). "
+                f"AI analysis enabled for {channel.mention} every {config.collection_minutes} minute(s) "
+                f"with rule(s) {formatted_rule_ids}. "
                 f"{await self._build_setup_progress_message(interaction.guild_id)}"
             ),
             ephemeral=True,
@@ -140,6 +170,112 @@ class AiAnalysisAdminGroup(BaseAdminGroup):
             f"AI analysis disabled for {channel.mention}.",
             ephemeral=True,
         )
+
+    @app_commands.command(
+        name="channel_rules_list",
+        description="Lista as regras vinculadas a um canal monitorado.",
+    )
+    async def channel_rules_list(
+        self,
+        interaction: discord.Interaction,
+        channel: discord.TextChannel,
+    ) -> None:
+        if not await self._defer_ephemeral(interaction):
+            return
+        await self._ensure_guild(interaction)
+
+        links = await self.service.list_channel_rule_configs(interaction.guild_id, channel.id)
+        if not links:
+            await interaction.followup.send(
+                f"{channel.mention} nao possui regras vinculadas ou nao esta monitorado.",
+                ephemeral=True,
+            )
+            return
+
+        rules = {
+            rule.id: rule
+            for rule in await self.service.list_rules(interaction.guild_id)
+            if rule.id is not None
+        }
+        lines = []
+        for link in links:
+            rule = rules.get(link.rule_id)
+            if rule is None:
+                lines.append(f"{link.id} - regra `{link.rule_id}`")
+            else:
+                lines.append(
+                    f"{link.id} - regra `{rule.id}` `{rule.rule_type}` | `{rule.severity}`"
+                )
+        view = PaginatedEmbedView(
+            author_id=interaction.user.id,
+            pages=paginate_lines(
+                title=f"Regras vinculadas a #{channel.name}",
+                lines=lines,
+                empty_message="Nenhuma regra vinculada.",
+            ),
+        )
+        await view.send(interaction, ephemeral=True)
+
+    @app_commands.command(
+        name="channel_rule_add",
+        description="Vincula uma regra existente a um canal monitorado.",
+    )
+    async def channel_rule_add(
+        self,
+        interaction: discord.Interaction,
+        channel: discord.TextChannel,
+        rule_id: app_commands.Range[int, 1, 999999999],
+    ) -> None:
+        if not await self._defer_ephemeral(interaction):
+            return
+        await self._ensure_guild(interaction)
+
+        try:
+            await self.service.add_rule_to_channel(
+                guild_id=interaction.guild_id,
+                channel_id=channel.id,
+                rule_id=rule_id,
+            )
+        except (LookupError, ValueError) as exc:
+            await interaction.followup.send(str(exc), ephemeral=True)
+            return
+
+        await interaction.followup.send(
+            f"Regra `{rule_id}` vinculada a {channel.mention}.",
+            ephemeral=True,
+        )
+
+    @app_commands.command(
+        name="channel_rule_remove",
+        description="Remove uma regra de um canal monitorado.",
+    )
+    async def channel_rule_remove(
+        self,
+        interaction: discord.Interaction,
+        channel: discord.TextChannel,
+        rule_id: app_commands.Range[int, 1, 999999999],
+    ) -> None:
+        if not await self._defer_ephemeral(interaction):
+            return
+        await self._ensure_guild(interaction)
+
+        await self.service.remove_rule_from_channel(
+            guild_id=interaction.guild_id,
+            channel_id=channel.id,
+            rule_id=rule_id,
+        )
+        remaining_rule_ids = await self.service.list_rule_ids_for_channel(
+            interaction.guild_id,
+            channel.id,
+        )
+        if remaining_rule_ids:
+            message = f"Regra `{rule_id}` removida de {channel.mention}."
+        else:
+            message = (
+                f"Regra `{rule_id}` removida de {channel.mention}. "
+                "O canal ficou sem regras e foi removido do monitoramento."
+            )
+        await interaction.followup.send(message, ephemeral=True)
 
     @app_commands.command(
         name="log_channel_add",
