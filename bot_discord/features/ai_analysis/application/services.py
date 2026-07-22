@@ -240,7 +240,7 @@ class AIAnalysisConfigurationService:
         guild_id: int,
         channel_id: int,
     ) -> None:
-        await self.repository.channels.soft_delete_channel_config(guild_id, channel_id)
+        await self.repository.channels.delete_channel_config(guild_id, channel_id)
 
     async def list_channel_rule_configs(
         self,
@@ -314,7 +314,7 @@ class AIAnalysisConfigurationService:
         channel_id: int,
         rule_id: int,
     ) -> None:
-        await self.repository.channels.soft_delete_channel_rule_config(
+        await self.repository.channels.delete_channel_rule_config(
             guild_id,
             channel_id,
             rule_id,
@@ -365,7 +365,7 @@ class AIAnalysisConfigurationService:
         channel_id: int,
         log_type: str,
     ) -> None:
-        await self.repository.audits.soft_delete_log_channel_config(guild_id, channel_id, log_type)
+        await self.repository.audits.delete_log_channel_config(guild_id, channel_id, log_type)
 
     async def list_model_configs(self, guild_id: int) -> list[AIAnalysisModelConfig]:
         return await self.repository.providers.list_model_configs(guild_id)
@@ -564,7 +564,7 @@ class AIAnalysisConfigurationService:
             rule_id,
         )
         await self.remove_rule(rule_id)
-        await self.repository.channels.soft_delete_channel_rules_for_rule(guild_id, rule_id)
+        await self.repository.channels.delete_channel_rules_for_rule(guild_id, rule_id)
         for channel_id in affected_channel_ids:
             remaining_rule_ids = await self.repository.channels.list_rule_ids_for_channel(
                 guild_id,
@@ -693,7 +693,7 @@ class AIAnalysisConfigurationService:
     async def remove_action(self, action_id: int) -> None:
         action = await self.get_action(action_id)
         if action is None:
-            await self.repository.actions.soft_delete_action(action_id)
+            await self.repository.actions.delete_action(action_id)
             return
 
         linked_rule_ids = await self.repository.actions.list_active_rule_ids_for_action(
@@ -719,7 +719,7 @@ class AIAnalysisConfigurationService:
                 f"{formatted_rules}. Remova ou atualize esses vinculos antes."
             )
 
-        await self.repository.actions.soft_delete_action(action_id)
+        await self.repository.actions.delete_action(action_id)
 
     async def link_action_to_rule(
         self,
@@ -796,7 +796,7 @@ class AIAnalysisConfigurationService:
                 "Adicione outra acao a regra antes de remover a atual."
             )
         for item in existing_links:
-            await self.repository.actions.soft_delete_rule_action(item.rule_action.id or 0)
+            await self.repository.actions.delete_rule_action(item.rule_action.id or 0)
 
         created: list[AIAnalysisRuleActionConfig] = []
         for index, action_id in enumerate(unique_action_ids, start=1):
@@ -823,7 +823,7 @@ class AIAnalysisConfigurationService:
                 "Nao e possivel remover este vinculo porque a regra ficaria sem acoes. "
                 "Atualize a regra selecionando outra acao antes de remover este vinculo ou remove a regra e crie uma nova"
             )
-        await self.repository.actions.soft_delete_rule_action(rule_action_id)
+        await self.repository.actions.delete_rule_action(rule_action_id)
 
     async def get_settings_snapshot(self, guild_id: int) -> AIAnalysisSettingsSnapshot:
         guild = await self.repository.guilds.get_guild(guild_id)

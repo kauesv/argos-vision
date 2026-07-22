@@ -145,6 +145,17 @@ class ChannelRepository(BaseRepository):
             )
             await connection.commit()
 
+    async def delete_channel_config(self, guild_id: int, channel_id: int) -> None:
+        async with self._database.connect() as connection:
+            await connection.execute(
+                """
+                DELETE FROM ai_analysis_channel_config
+                WHERE guild_id = ? AND channel_id = ?
+                """,
+                (guild_id, channel_id),
+            )
+            await connection.commit()
+
     async def upsert_channel_rule_config(
         self,
         config: AIAnalysisChannelRuleConfig,
@@ -289,6 +300,22 @@ class ChannelRepository(BaseRepository):
             )
             await connection.commit()
 
+    async def delete_channel_rule_config(
+        self,
+        guild_id: int,
+        channel_id: int,
+        rule_id: int,
+    ) -> None:
+        async with self._database.connect() as connection:
+            await connection.execute(
+                """
+                DELETE FROM ai_analysis_channel_rule
+                WHERE guild_id = ? AND channel_id = ? AND rule_id = ?
+                """,
+                (guild_id, channel_id, rule_id),
+            )
+            await connection.commit()
+
     async def soft_delete_channel_rules_for_rule(self, guild_id: int, rule_id: int) -> None:
         async with self._database.connect() as connection:
             await connection.execute(
@@ -298,6 +325,17 @@ class ChannelRepository(BaseRepository):
                     is_enabled = FALSE,
                     updated_at = CURRENT_TIMESTAMP
                 WHERE guild_id = ? AND rule_id = ? AND deleted_at IS NULL
+                """,
+                (guild_id, rule_id),
+            )
+            await connection.commit()
+
+    async def delete_channel_rules_for_rule(self, guild_id: int, rule_id: int) -> None:
+        async with self._database.connect() as connection:
+            await connection.execute(
+                """
+                DELETE FROM ai_analysis_channel_rule
+                WHERE guild_id = ? AND rule_id = ?
                 """,
                 (guild_id, rule_id),
             )
@@ -317,7 +355,7 @@ class ChannelRepository(BaseRepository):
             include_disabled=True,
         )
         for link in existing_links:
-            await self.soft_delete_channel_rule_config(guild_id, channel_id, link.rule_id)
+            await self.delete_channel_rule_config(guild_id, channel_id, link.rule_id)
 
         created: list[AIAnalysisChannelRuleConfig] = []
         for rule_id in unique_rule_ids:

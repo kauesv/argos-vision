@@ -122,3 +122,19 @@ class AuditRepository(BaseRepository):
                 (guild_id, channel_id, log_type),
             )
             await connection.commit()
+
+    async def delete_log_channel_config(
+        self,
+        guild_id: int,
+        channel_id: int,
+        log_type: str,
+    ) -> None:
+        async with self._database.connect() as connection:
+            await connection.execute(
+                """
+                DELETE FROM ai_analysis_log_channel_config
+                WHERE guild_id = ? AND channel_id = ? AND log_type = ?
+                """,
+                (guild_id, channel_id, log_type),
+            )
+            await connection.commit()

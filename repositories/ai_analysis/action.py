@@ -306,6 +306,31 @@ class ActionRepository(BaseRepository):
                 )
             await connection.commit()
 
+    async def delete_action(self, action_id: int) -> None:
+        async with self._database.connect() as connection:
+            cursor = await connection.execute(
+                """
+                SELECT 1
+                FROM ai_analysis_rule_action ra
+                WHERE ra.action_id = ?
+                    AND ra.deleted_at IS NULL
+                LIMIT 1
+                """,
+                (action_id,),
+            )
+            if await cursor.fetchone() is not None:
+                raise ValueError(
+                    "Nao e possivel remover esta acao porque ela ainda esta vinculada a regra ativa."
+                )
+            await connection.execute(
+                """
+                DELETE FROM ai_analysis_action_config
+                WHERE id = ?
+                """,
+                (action_id,),
+            )
+            await connection.commit()
+
     async def upsert_rule_action(
         self,
         rule_action: AIAnalysisRuleActionConfig,
@@ -522,6 +547,17 @@ class ActionRepository(BaseRepository):
                     is_enabled = FALSE,
                     updated_at = CURRENT_TIMESTAMP
                 WHERE id = ? AND deleted_at IS NULL
+                """,
+                (rule_action_id,),
+            )
+            await connection.commit()
+
+    async def delete_rule_action(self, rule_action_id: int) -> None:
+        async with self._database.connect() as connection:
+            await connection.execute(
+                """
+                DELETE FROM ai_analysis_rule_action
+                WHERE id = ?
                 """,
                 (rule_action_id,),
             )
