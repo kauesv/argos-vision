@@ -44,12 +44,25 @@ async def _collect_messages(
         history_kwargs["after"] = last_message_at
 
     messages: list[discord.Message] = []
+    bot_count = 0
+    webhook_count = 0
     async for message in channel.history(**history_kwargs):
+        if message.author.bot:
+            bot_count += 1
+        if message.webhook_id is not None:
+            webhook_count += 1
         messages.append(message)
 
+    logging.info(
+        "[ai_analysis] coleta lida guild=%s channel=%s mensagens=%s bots=%s webhooks=%s",
+        channel.guild.id,
+        channel.id,
+        len(messages),
+        bot_count,
+        webhook_count,
+    )
     if messages:
         return messages, messages[-1].created_at
-
     return messages, None
 
 
@@ -171,6 +184,11 @@ class AIAnalysisCollectionTask(commands.Cog):
                 config.guild_id,
                 config.channel_id,
             ):
+                logging.info(
+                    "[ai_analysis] coleta ignorada: batch em andamento guild=%s channel=%s",
+                    config.guild_id,
+                    config.channel_id,
+                )
                 continue
 
             if config.last_message_at is not None:
@@ -178,6 +196,15 @@ class AIAnalysisCollectionTask(commands.Cog):
                     now - config.last_message_at.astimezone(UTC)
                 ).total_seconds()
                 if elapsed_seconds < config.collection_minutes * 60:
+                    logging.info(
+                        "[ai_analysis] coleta aguardando intervalo guild=%s channel=%s "
+                        "elapsed=%.0fs required=%ss last_message_at=%s",
+                        config.guild_id,
+                        config.channel_id,
+                        elapsed_seconds,
+                        config.collection_minutes * 60,
+                        config.last_message_at,
+                    )
                     continue
 
             channel = await _resolve_channel(bot, config)
@@ -218,6 +245,11 @@ class AIAnalysisCollectionTask(commands.Cog):
                 continue
 
             if not messages:
+                logging.info(
+                    "[ai_analysis] coleta sem mensagens novas guild=%s channel=%s",
+                    config.guild_id,
+                    config.channel_id,
+                )
                 continue
 
             payload = _build_batch_payload(config, messages)
