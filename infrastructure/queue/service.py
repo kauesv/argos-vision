@@ -31,6 +31,7 @@ class QueuePolicy:
     failure_ttl: int
     retry_max: int
     retry_interval_seconds: int
+    job_timeout: int
     job_ttl: int | None = None
 
 
@@ -40,6 +41,10 @@ class QueueService:
     def __init__(self, queues: dict[str, Queue], policy: QueuePolicy) -> None:
         self._queues = queues
         self._policy = policy
+
+    @property
+    def job_timeout_seconds(self) -> int:
+        return self._policy.job_timeout
 
     def has_queue(self, queue_name: str) -> bool:
         return queue_name in self._queues

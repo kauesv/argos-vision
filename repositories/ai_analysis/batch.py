@@ -163,6 +163,41 @@ class BatchRepository(BaseRepository):
 
         return [self._hydrate_batch(row) for row in rows]
 
+    async def list_processing_batches_started_before(
+        self,
+        cutoff: datetime,
+        *,
+        queue_name: str | None = None,
+        limit: int = 100,
+    ) -> list[AIAnalysisBatch]:
+        queue_filter = " AND queue_name = ?" if queue_name is not None else ""
+        params: list[object] = [self._serialize_datetime(cutoff)]
+        if queue_name is not None:
+            params.append(queue_name)
+        params.append(limit)
+
+        async with self._database.connect() as connection:
+            cursor = await connection.execute(
+                f"""
+                SELECT id, guild_id, channel_id, queue_name, source_batch_id,
+                       start_message_at, end_message_at, message_count, status,
+                       trigger_type, attempt_count, rq_job_id, error_type,
+                       error_message, processing_started_at, finished_at,
+                       processed_at, updated_at, created_at
+                FROM ai_analysis_batch
+                WHERE status = 'processing'
+                  AND processing_started_at IS NOT NULL
+                  AND processing_started_at < ?
+                  {queue_filter}
+                ORDER BY processing_started_at ASC
+                LIMIT ?
+                """,
+                tuple(params),
+            )
+            rows = await cursor.fetchall()
+
+        return [self._hydrate_batch(row) for row in rows]
+
     async def has_inflight_batch_for_channel(
         self,
         guild_id: int,

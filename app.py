@@ -31,6 +31,7 @@ async def main() -> None:
                 failure_ttl=settings.rq_failure_ttl,
                 retry_max=settings.rq_retry_max,
                 retry_interval_seconds=settings.rq_retry_interval_seconds,
+                job_timeout=settings.rq_job_timeout,
                 job_ttl=settings.rq_job_ttl,
             ),
         )
