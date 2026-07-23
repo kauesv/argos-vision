@@ -4,6 +4,8 @@ from discord.ext import commands
 
 from bot_discord.features.ai_analysis.application.services import (
     AIAnalysisConfigurationService,
+    MAX_CHANNEL_COLLECTION_MINUTES,
+    MIN_CHANNEL_COLLECTION_MINUTES,
 )
 from bot_discord.features.ai_analysis.presentation.discord.views.settings import (
     AIAnalysisSettingsView,
@@ -96,7 +98,11 @@ class AiAnalysisAdminGroup(BaseAdminGroup):
         interaction: discord.Interaction,
         channel: discord.TextChannel,
         rule_ids: app_commands.Range[str, 1, 200],
-        minutes: app_commands.Range[int, 1, 120] = 5,
+        minutes: app_commands.Range[
+            int,
+            MIN_CHANNEL_COLLECTION_MINUTES,
+            MAX_CHANNEL_COLLECTION_MINUTES,
+        ] = 5,
     ) -> None:
         if not await self._defer_ephemeral(interaction):
             return
@@ -119,6 +125,7 @@ class AiAnalysisAdminGroup(BaseAdminGroup):
             (
                 f"AI analysis enabled for {channel.mention} every {config.collection_minutes} minute(s) "
                 f"with rule(s) {formatted_rule_ids}. "
+                "A verificacao global roda a cada 1 minuto. "
                 f"{await self._build_setup_progress_message(interaction.guild_id)}"
             ),
             ephemeral=True,
@@ -132,7 +139,11 @@ class AiAnalysisAdminGroup(BaseAdminGroup):
         self,
         interaction: discord.Interaction,
         channel: discord.TextChannel,
-        minutes: app_commands.Range[int, 1, 120],
+        minutes: app_commands.Range[
+            int,
+            MIN_CHANNEL_COLLECTION_MINUTES,
+            MAX_CHANNEL_COLLECTION_MINUTES,
+        ],
     ) -> None:
         if not await self._defer_ephemeral(interaction):
             return
@@ -145,7 +156,8 @@ class AiAnalysisAdminGroup(BaseAdminGroup):
         )
 
         await interaction.followup.send(
-            f"Intervalo de coleta para {channel.mention} atualizado para {config.collection_minutes} minuto(s).",
+            f"Intervalo de coleta para {channel.mention} atualizado para "
+            f"{config.collection_minutes} minuto(s). A verificacao global roda a cada 1 minuto.",
             ephemeral=True,
         )
 

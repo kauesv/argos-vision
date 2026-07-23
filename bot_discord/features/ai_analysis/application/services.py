@@ -22,6 +22,10 @@ from domain.models import (
 from repositories.ai_analysis.ai_analysis_repository import AiAnalysisRepository
 
 
+MIN_CHANNEL_COLLECTION_MINUTES = 2
+MAX_CHANNEL_COLLECTION_MINUTES = 120
+
+
 class AIAnalysisSetupService:
     def __init__(self, repository: AiAnalysisRepository) -> None:
         self.repository = repository
@@ -193,6 +197,13 @@ class AIAnalysisConfigurationService:
         config_id: int | None = None,
         last_message_at: datetime | None = None,
     ) -> AIAnalysisChannelConfig:
+        if not MIN_CHANNEL_COLLECTION_MINUTES <= collection_minutes <= MAX_CHANNEL_COLLECTION_MINUTES:
+            raise ValueError(
+                "O intervalo de coleta deve estar entre "
+                f"{MIN_CHANNEL_COLLECTION_MINUTES} e {MAX_CHANNEL_COLLECTION_MINUTES} minutos. "
+                "A verificacao global roda a cada 1 minuto."
+            )
+
         validated_rule_ids = (
             await self._validate_channel_rule_ids(guild_id, rule_ids)
             if rule_ids is not None

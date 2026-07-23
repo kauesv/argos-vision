@@ -5,6 +5,8 @@ import discord
 from bot_discord.features.ai_analysis.application.dto import AIAnalysisSettingsSnapshot
 from bot_discord.features.ai_analysis.application.services import (
     AIAnalysisConfigurationService,
+    MAX_CHANNEL_COLLECTION_MINUTES,
+    MIN_CHANNEL_COLLECTION_MINUTES,
 )
 from bot_discord.integrations.discord.ui.interaction import (
     safe_defer,
@@ -1093,7 +1095,7 @@ class ChannelIntervalModal(discord.ui.Modal, title="Editar intervalo do canal"):
         label="Intervalo em minutos",
         min_length=1,
         max_length=3,
-        placeholder="Ex.: 5",
+        placeholder="Ex.: 5 (minimo 2)",
     )
 
     def __init__(self, view: "ChannelEditorView") -> None:
@@ -1113,14 +1115,15 @@ class ChannelIntervalModal(discord.ui.Modal, title="Editar intervalo do canal"):
             minutes = int(str(self.minutes))
         except ValueError:
             await interaction.response.send_message(
-                "Informe um numero inteiro entre 1 e 120.",
+                "Informe um numero inteiro entre 2 e 120.",
                 ephemeral=True,
             )
             return
 
-        if minutes < 1 or minutes > 120:
+        if not MIN_CHANNEL_COLLECTION_MINUTES <= minutes <= MAX_CHANNEL_COLLECTION_MINUTES:
             await interaction.response.send_message(
-                "O intervalo deve estar entre 1 e 120 minutos.",
+                "O intervalo deve estar entre 2 e 120 minutos. "
+                "A verificacao global roda a cada 1 minuto.",
                 ephemeral=True,
             )
             return
@@ -1277,7 +1280,11 @@ class ChannelEditorView(ManagedView):
         action = "Atualizar" if self.original_channel_id is not None else "Cadastrar"
         embed = discord.Embed(
             title=f"{action} canal monitorado",
-            description="Selecione o canal, ajuste o intervalo e marque as regras. A selecao de regras e preservada ao trocar de pagina.",
+            description=(
+                "Selecione o canal, ajuste o intervalo e marque as regras. "
+                "O intervalo minimo e 2 minutos; a verificacao global roda a cada 1 minuto. "
+                "A selecao de regras e preservada ao trocar de pagina."
+            ),
             colour=discord.Colour.blurple(),
         )
         embed.add_field(name="Canal", value=self._selected_channel_value(), inline=False)
