@@ -98,7 +98,7 @@ CREATE TABLE IF NOT EXISTS ai_analysis_action_config (
     guild_id BIGINT NOT NULL,
     name TEXT NOT NULL CONSTRAINT ck_ai_analysis_action_config_name_not_empty CHECK (NULLIF(TRIM(name), '') IS NOT NULL),
     action_type TEXT NOT NULL CONSTRAINT ck_ai_analysis_action_config_action_type CHECK (
-        action_type IN ('ban', 'kick', 'add_role', 'notification', 'mute')                              
+        action_type IN ('ban', 'kick', 'add_role', 'remove_role', 'delete_message', 'notification', 'mute')
     ),
 
     is_enabled BOOLEAN NOT NULL DEFAULT TRUE,
@@ -127,7 +127,7 @@ CREATE TABLE IF NOT EXISTS ai_analysis_mute_config (
     FOREIGN KEY (action_id, guild_id) REFERENCES ai_analysis_action_config(id, guild_id) ON DELETE CASCADE
 );
 
-CREATE TABLE IF NOT EXISTS ai_analysis_add_role_config (
+CREATE TABLE IF NOT EXISTS ai_analysis_role_action_config (
     action_id BIGINT PRIMARY KEY,
     guild_id BIGINT NOT NULL,
     role_id BIGINT NOT NULL,
@@ -226,8 +226,8 @@ CREATE INDEX IF NOT EXISTS idx_ai_analysis_ban_config_guild_id
 CREATE INDEX IF NOT EXISTS idx_ai_analysis_mute_config_guild_id
     ON ai_analysis_mute_config (guild_id);
 
-CREATE INDEX IF NOT EXISTS idx_ai_analysis_add_role_config_guild_id
-    ON ai_analysis_add_role_config (guild_id);
+CREATE INDEX IF NOT EXISTS idx_ai_analysis_role_action_config_guild_id
+    ON ai_analysis_role_action_config (guild_id);
 
 CREATE INDEX IF NOT EXISTS idx_ai_analysis_notification_config_guild_id
     ON ai_analysis_notification_config (guild_id);

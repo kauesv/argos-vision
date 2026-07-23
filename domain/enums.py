@@ -21,6 +21,8 @@ class RuleActionType(StrEnum):
     BAN = "ban"
     KICK = "kick"
     ADD_ROLE = "add_role"
+    REMOVE_ROLE = "remove_role"
+    DELETE_MESSAGE = "delete_message"
     NOTIFICATION = "notification"
     MUTE = "mute"
 

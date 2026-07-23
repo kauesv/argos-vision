@@ -172,6 +172,25 @@ class DiscordActionExecutor:
             expected_statuses={204},
         )
 
+    async def delete_message(
+        self,
+        channel_id: int,
+        message_id: int,
+        *,
+        reason: str | None = None,
+    ) -> None:
+        try:
+            await self._request(
+                "DELETE",
+                f"/channels/{channel_id}/messages/{message_id}",
+                reason=reason,
+                expected_statuses={204},
+            )
+        except DiscordActionHTTPError as exc:
+            if exc.status_code == 404 and exc.code == 10008:
+                return
+            raise
+
     async def send_channel_message(
         self,
         channel_id: int,

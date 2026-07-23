@@ -654,6 +654,51 @@ class AddRoleActionConfigModal(BaseActionConfigModal):
         await self._save_action(interaction, role_id=role_id)
 
 
+class RemoveRoleActionConfigModal(BaseActionConfigModal):
+    def __init__(self, **kwargs) -> None:
+        existing_action = kwargs.get("existing_action")
+        super().__init__(
+            title="Configurar acao remove_role",
+            action_type="remove_role",
+            **kwargs,
+        )
+        self.role_id = discord.ui.TextInput(
+            label="ID do cargo a remover",
+            min_length=1,
+            max_length=30,
+            placeholder="Ex.: 123456789012345678",
+            default=(
+                str(existing_action.role_id)
+                if existing_action is not None and existing_action.role_id is not None
+                else None
+            ),
+        )
+        self.add_item(self.role_id)
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        try:
+            role_id = int(str(self.role_id).strip())
+        except ValueError:
+            await interaction.response.send_message(
+                "Informe um ID de cargo valido.",
+                ephemeral=True,
+            )
+            return
+        await self._save_action(interaction, role_id=role_id)
+
+
+class DeleteMessageActionConfigModal(BaseActionConfigModal):
+    def __init__(self, **kwargs) -> None:
+        super().__init__(
+            title="Configurar acao delete_message",
+            action_type="delete_message",
+            **kwargs,
+        )
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        await self._save_action(interaction)
+
+
 class NotificationActionConfigModal(BaseActionConfigModal):
     def __init__(self, **kwargs) -> None:
         existing_action = kwargs.get("existing_action")
@@ -716,6 +761,8 @@ ACTION_CONFIG_MODAL_BY_TYPE = {
     "kick": KickActionConfigModal,
     "mute": MuteActionConfigModal,
     "add_role": AddRoleActionConfigModal,
+    "remove_role": RemoveRoleActionConfigModal,
+    "delete_message": DeleteMessageActionConfigModal,
     "notification": NotificationActionConfigModal,
 }
 

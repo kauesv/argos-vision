@@ -20,7 +20,7 @@ class ActionRepository(BaseRepository):
             action_type=row["action_type"],
             delete_message_seconds=row["ban_delete_message_seconds"],
             duration_seconds=row["mute_duration_seconds"],
-            role_id=row["add_role_role_id"],
+            role_id=row["role_action_role_id"],
             message_template=row["notification_message_template"],
             notification_delivery=row["notification_delivery"] or "channel",
             is_enabled=row["is_enabled"],
@@ -115,7 +115,7 @@ class ActionRepository(BaseRepository):
         for table_name in (
             "ai_analysis_ban_config",
             "ai_analysis_mute_config",
-            "ai_analysis_add_role_config",
+            "ai_analysis_role_action_config",
             "ai_analysis_notification_config",
         ):
             await connection.execute(
@@ -147,10 +147,10 @@ class ActionRepository(BaseRepository):
                 """,
                 (action_id, action.guild_id, action.duration_seconds),
             )
-        elif action.action_type == "add_role":
+        elif action.action_type in {"add_role", "remove_role"}:
             await connection.execute(
                 """
-                INSERT INTO ai_analysis_add_role_config (
+                INSERT INTO ai_analysis_role_action_config (
                     action_id,
                     guild_id,
                     role_id
@@ -191,7 +191,7 @@ class ActionRepository(BaseRepository):
                    a.action_type,
                    b.delete_message_seconds AS ban_delete_message_seconds,
                    m.duration_seconds AS mute_duration_seconds,
-                   ar.role_id AS add_role_role_id,
+                   ar.role_id AS role_action_role_id,
                    n.message_template AS notification_message_template,
                    n.delivery AS notification_delivery,
                    a.is_enabled,
@@ -201,7 +201,7 @@ class ActionRepository(BaseRepository):
             FROM ai_analysis_action_config a
             LEFT JOIN ai_analysis_ban_config b ON b.action_id = a.id
             LEFT JOIN ai_analysis_mute_config m ON m.action_id = a.id
-            LEFT JOIN ai_analysis_add_role_config ar ON ar.action_id = a.id
+            LEFT JOIN ai_analysis_role_action_config ar ON ar.action_id = a.id
             LEFT JOIN ai_analysis_notification_config n ON n.action_id = a.id
             WHERE a.id = ?
         """
@@ -227,7 +227,7 @@ class ActionRepository(BaseRepository):
                    a.action_type,
                    b.delete_message_seconds AS ban_delete_message_seconds,
                    m.duration_seconds AS mute_duration_seconds,
-                   ar.role_id AS add_role_role_id,
+                   ar.role_id AS role_action_role_id,
                    n.message_template AS notification_message_template,
                    n.delivery AS notification_delivery,
                    a.is_enabled,
@@ -237,7 +237,7 @@ class ActionRepository(BaseRepository):
             FROM ai_analysis_action_config a
             LEFT JOIN ai_analysis_ban_config b ON b.action_id = a.id
             LEFT JOIN ai_analysis_mute_config m ON m.action_id = a.id
-            LEFT JOIN ai_analysis_add_role_config ar ON ar.action_id = a.id
+            LEFT JOIN ai_analysis_role_action_config ar ON ar.action_id = a.id
             LEFT JOIN ai_analysis_notification_config n ON n.action_id = a.id
             WHERE a.guild_id = ?
         """
@@ -297,7 +297,7 @@ class ActionRepository(BaseRepository):
             for table_name in (
                 "ai_analysis_ban_config",
                 "ai_analysis_mute_config",
-                "ai_analysis_add_role_config",
+                "ai_analysis_role_action_config",
                 "ai_analysis_notification_config",
             ):
                 await connection.execute(
@@ -452,7 +452,7 @@ class ActionRepository(BaseRepository):
                    a.action_type,
                    b.delete_message_seconds AS ban_delete_message_seconds,
                    m.duration_seconds AS mute_duration_seconds,
-                   arc.role_id AS add_role_role_id,
+                   arc.role_id AS role_action_role_id,
                    n.message_template AS notification_message_template,
                    n.delivery AS notification_delivery,
                    a.is_enabled,
@@ -463,7 +463,7 @@ class ActionRepository(BaseRepository):
             JOIN ai_analysis_action_config a ON a.id = ra.action_id AND a.guild_id = ra.guild_id
             LEFT JOIN ai_analysis_ban_config b ON b.action_id = a.id
             LEFT JOIN ai_analysis_mute_config m ON m.action_id = a.id
-            LEFT JOIN ai_analysis_add_role_config arc ON arc.action_id = a.id
+            LEFT JOIN ai_analysis_role_action_config arc ON arc.action_id = a.id
             LEFT JOIN ai_analysis_notification_config n ON n.action_id = a.id
             WHERE ra.guild_id = ?
         """

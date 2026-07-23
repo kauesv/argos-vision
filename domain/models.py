@@ -6,7 +6,15 @@ from typing import Literal
 SeverityLevel = Literal["low", "medium", "high"]
 BatchStatus = Literal["pending", "processing", "processed", "failed"]
 BatchTriggerType = Literal["scheduled", "manual_reprocess", "retry", "unknown"]
-RuleActionTypeValue = Literal["ban", "kick", "add_role", "notification", "mute"]
+RuleActionTypeValue = Literal[
+    "ban",
+    "kick",
+    "add_role",
+    "remove_role",
+    "delete_message",
+    "notification",
+    "mute",
+]
 
 
 @dataclass(slots=True)

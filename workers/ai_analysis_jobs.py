@@ -148,6 +148,21 @@ async def _execute_action(
             action.role_id,
             reason=reason,
         )
+    elif action.action_type == "remove_role":
+        if action.role_id is None:
+            raise ValueError(f"Action {action.id} remove_role sem role_id.")
+        await executor.remove_role(
+            guild_id,
+            violation.user_id,
+            action.role_id,
+            reason=reason,
+        )
+    elif action.action_type == "delete_message":
+        await executor.delete_message(
+            channel_id,
+            violation.message_id,
+            reason=reason,
+        )
     elif action.action_type == "notification":
         content = _format_notification_message(
             action=action,

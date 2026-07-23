@@ -131,8 +131,10 @@ def _format_action_config(action: AIAnalysisActionConfig) -> str:
         return f"apagar={action.delete_message_seconds}s"
     if action.action_type == "mute":
         return f"duracao={action.duration_seconds}s"
-    if action.action_type == "add_role":
+    if action.action_type in {"add_role", "remove_role"}:
         return f"cargo={action.role_id}"
+    if action.action_type == "delete_message":
+        return "mensagem violada"
     if action.action_type == "notification":
         return "template configurado"
     return "sem parametros"
@@ -666,11 +668,17 @@ class AIAnalysisConfigurationService:
             role_id = None
             message_template = None
             notification_delivery = "channel"
-        elif action_type == "add_role":
+        elif action_type in {"add_role", "remove_role"}:
             if role_id is None:
-                raise ValueError("role_id e obrigatorio para a acao add_role.")
+                raise ValueError(f"role_id e obrigatorio para a acao {action_type}.")
             delete_message_seconds = None
             duration_seconds = None
+            message_template = None
+            notification_delivery = "channel"
+        elif action_type == "delete_message":
+            delete_message_seconds = None
+            duration_seconds = None
+            role_id = None
             message_template = None
             notification_delivery = "channel"
         elif action_type == "notification":
