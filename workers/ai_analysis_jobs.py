@@ -7,10 +7,12 @@ from bot_discord.integrations.discord.rest.action_executor import (
     DiscordActionError,
     DiscordActionExecutor,
 )
+from bot_discord.integrations.discord.log_clients import RestDiscordLogClient
 from config import get_settings
 from database.connection import Database
 from domain.models import AIAnalysisActionConfig, AIAnalysisRuleWithActions
 from repositories.ai_analysis.ai_analysis_repository import AiAnalysisRepository
+from services.ai_analysis_logging import AIAnalysisLogService, ActionLogEntry
 from services.llms.ai_analysis import AIAnalysisService, AIAnalysisViolation
 
 
@@ -173,7 +175,8 @@ async def _execute_action(
 
 async def _execute_violation_actions(
     *,
-    token: str,
+    executor: DiscordActionExecutor,
+    log_service: AIAnalysisLogService,
     batch_id: int,
     guild_id: int,
     channel_id: int,
@@ -186,52 +189,105 @@ async def _execute_violation_actions(
 
     actions_by_rule_id = _build_actions_by_rule_id(rules)
     messages_by_id = _build_messages_by_id(payload)
+    action_logs_by_user: dict[int, list[ActionLogEntry]] = {}
 
-    async with DiscordActionExecutor(token) as executor:
-        for violation in violations:
-            actions = actions_by_rule_id.get(violation.rule_id, [])
-            if not actions:
+    for violation in violations:
+        actions = actions_by_rule_id.get(violation.rule_id, [])
+        if not actions:
+            await log_service.failure(
+                guild_id=guild_id,
+                title="Violacao sem acoes configuradas",
+                description="A IA detectou uma violacao, mas nenhuma action ativa esta vinculada a regra.",
+                fields=[
+                    log_service.field("Batch", batch_id),
+                    log_service.field("Canal", f"<#{channel_id}>"),
+                    log_service.field("Regra", violation.rule_id),
+                    log_service.field("Mensagem", violation.message_id),
+                    log_service.field("Usuario", f"<@{violation.user_id}>"),
+                    log_service.field("Severidade", violation.severity),
+                    log_service.field("Motivo", violation.rationale, inline=False),
+                ],
+            )
+            print(
+                "[ai_analysis_worker] violacao sem acoes configuradas "
+                f"batch={batch_id} guild={guild_id} channel={channel_id} "
+                f"rule={violation.rule_id} message={violation.message_id}"
+            )
+            continue
+
+        print(
+            "[ai_analysis_worker] executando acoes da violacao "
+            f"batch={batch_id} guild={guild_id} channel={channel_id} "
+            f"rule={violation.rule_id} message={violation.message_id} "
+            f"user={violation.user_id} actions={len(actions)}"
+        )
+        for action in actions:
+            try:
+                await _execute_action(
+                    executor=executor,
+                    batch_id=batch_id,
+                    guild_id=guild_id,
+                    channel_id=channel_id,
+                    action=action,
+                    violation=violation,
+                    message=messages_by_id.get(violation.message_id),
+                )
+            except (DiscordActionError, ValueError) as exc:
+                await log_service.action_failed(
+                    guild_id=guild_id,
+                    channel_id=channel_id,
+                    batch_id=batch_id,
+                    action=action,
+                    rule_id=violation.rule_id,
+                    message_id=violation.message_id,
+                    user_id=violation.user_id,
+                    error=exc,
+                    emit_action_log=False,
+                )
+                action_logs_by_user.setdefault(violation.user_id, []).append(
+                    ActionLogEntry(
+                        channel_id=channel_id,
+                        batch_id=batch_id,
+                        action=action,
+                        rule_id=violation.rule_id,
+                        message_id=violation.message_id,
+                        user_id=violation.user_id,
+                        error=exc,
+                    )
+                )
                 print(
-                    "[ai_analysis_worker] violacao sem acoes configuradas "
+                    "[ai_analysis_worker] falha ao executar acao "
                     f"batch={batch_id} guild={guild_id} channel={channel_id} "
-                    f"rule={violation.rule_id} message={violation.message_id}"
+                    f"rule={violation.rule_id} message={violation.message_id} "
+                    f"user={violation.user_id} action={action.id} "
+                    f"type={action.action_type} error_type={type(exc).__name__} "
+                    f"error={exc}"
                 )
                 continue
-
-            print(
-                "[ai_analysis_worker] executando acoes da violacao "
-                f"batch={batch_id} guild={guild_id} channel={channel_id} "
-                f"rule={violation.rule_id} message={violation.message_id} "
-                f"user={violation.user_id} actions={len(actions)}"
-            )
-            for action in actions:
-                try:
-                    await _execute_action(
-                        executor=executor,
-                        batch_id=batch_id,
-                        guild_id=guild_id,
+            else:
+                action_logs_by_user.setdefault(violation.user_id, []).append(
+                    ActionLogEntry(
                         channel_id=channel_id,
+                        batch_id=batch_id,
                         action=action,
-                        violation=violation,
-                        message=messages_by_id.get(violation.message_id),
+                        rule_id=violation.rule_id,
+                        message_id=violation.message_id,
+                        user_id=violation.user_id,
                     )
-                except (DiscordActionError, ValueError) as exc:
-                    print(
-                        "[ai_analysis_worker] falha ao executar acao "
-                        f"batch={batch_id} guild={guild_id} channel={channel_id} "
-                        f"rule={violation.rule_id} message={violation.message_id} "
-                        f"user={violation.user_id} action={action.id} "
-                        f"type={action.action_type} error_type={type(exc).__name__} "
-                        f"error={exc}"
-                    )
-                    continue
-                else:
-                    print(
-                        "[ai_analysis_worker] acao executada "
-                        f"batch={batch_id} rule={violation.rule_id} "
-                        f"message={violation.message_id} action={action.id} "
-                        f"type={action.action_type}"
-                    )
+                )
+                print(
+                    "[ai_analysis_worker] acao executada "
+                    f"batch={batch_id} rule={violation.rule_id} "
+                    f"message={violation.message_id} action={action.id} "
+                    f"type={action.action_type}"
+                )
+
+    for user_id, entries in action_logs_by_user.items():
+        await log_service.actions_processed_for_user(
+            guild_id=guild_id,
+            user_id=user_id,
+            entries=entries,
+        )
 
 
 def process_ai_analysis_batch(batch_id: int, payload: dict[str, Any]) -> None:
@@ -239,8 +295,14 @@ def process_ai_analysis_batch(batch_id: int, payload: dict[str, Any]) -> None:
 
 async def _process_ai_analysis_batch(batch_id: int, payload: dict[str, Any]) -> None:
     settings = get_settings()
-    async with Database(settings.database_url) as database:
+    async with Database(settings.database_url) as database, DiscordActionExecutor(
+        settings.discord_token
+    ) as discord_executor:
         repository = AiAnalysisRepository.build(database)
+        log_service = AIAnalysisLogService(
+            repository,
+            RestDiscordLogClient(discord_executor),
+        )
         batch = None
         payload_with_batch = dict(payload)
         payload_with_batch["batch_id"] = batch_id
@@ -250,6 +312,7 @@ async def _process_ai_analysis_batch(batch_id: int, payload: dict[str, Any]) -> 
             batch = await repository.batches.get_batch(batch_id)
             if batch is None:
                 raise LookupError(f"Batch {batch_id} nao encontrado para processamento.")
+            await log_service.batch_processing(batch)
 
             # Obtem as regras vinculadas ao canal do batch com as acoes configuradas.
             rule_ids = await repository.channels.list_rule_ids_for_channel(
@@ -272,6 +335,12 @@ async def _process_ai_analysis_batch(batch_id: int, payload: dict[str, Any]) -> 
                 f"batch={batch_id} guild={batch.guild_id} channel={batch.channel_id} "
                 f"messages={messages_count} rules={len(rules)} rule_ids={rule_ids}"
             )
+            await log_service.batch_sent_to_ai(
+                batch,
+                messages_count=messages_count,
+                rules_count=len(rules),
+                rule_ids=rule_ids,
+            )
 
             # Obtem o modelo ativo com os dados do provider.
             model_config = await repository.providers.get_enabled_model_config(batch.guild_id)
@@ -292,9 +361,15 @@ async def _process_ai_analysis_batch(batch_id: int, payload: dict[str, Any]) -> 
                 f"violation_rule_ids={violation_rule_ids}: "
                 f"{result.model_dump_json(indent=2, ensure_ascii=False)}"
             )
+            await log_service.batch_result_received(
+                batch,
+                violations_count=len(result.violations),
+                violation_rule_ids=violation_rule_ids,
+            )
 
             await _execute_violation_actions(
-                token=settings.discord_token,
+                executor=discord_executor,
+                log_service=log_service,
                 batch_id=batch_id,
                 guild_id=batch.guild_id,
                 channel_id=batch.channel_id,
@@ -302,10 +377,16 @@ async def _process_ai_analysis_batch(batch_id: int, payload: dict[str, Any]) -> 
                 rules=rules,
                 payload=payload_with_batch,
             )
-
-            # RELATORIO - CANAL LOG
+            await log_service.batch_actions_executed(
+                batch,
+                violations_count=len(result.violations),
+            )
 
             await repository.batches.mark_batch_processed(batch_id)
+            processed_batch = await repository.batches.get_batch(batch_id)
+            await log_service.batch_processed(
+                processed_batch or batch,
+            )
             if batch.end_message_at is not None:
                 await repository.channels.touch_last_message_at(
                     batch.guild_id,
@@ -336,6 +417,22 @@ async def _process_ai_analysis_batch(batch_id: int, payload: dict[str, Any]) -> 
                 batch_id,
                 str(exc),
                 error_type=type(exc).__name__,
+            )
+            failed_batch = await repository.batches.get_batch(batch_id)
+            await log_service.batch_failed(
+                failed_batch or batch,
+                batch_id=batch_id,
+                guild_id=(
+                    (failed_batch.guild_id if failed_batch is not None else None)
+                    or (batch.guild_id if batch is not None else None)
+                    or payload.get("guild_id")
+                ),
+                channel_id=(
+                    (failed_batch.channel_id if failed_batch is not None else None)
+                    or (batch.channel_id if batch is not None else None)
+                    or payload.get("channel_id")
+                ),
+                error=exc,
             )
             raise
         finally:

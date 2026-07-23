@@ -6,6 +6,7 @@ from domain.models import AIAnalysisBatch, Guild
 from infrastructure.queue.registry import get_queue_definition
 from infrastructure.queue.service import EnqueuedJob, JobDeletionResult, JobSnapshot, QueueService
 from repositories.ai_analysis.ai_analysis_repository import AiAnalysisRepository
+from services.ai_analysis_logging import AIAnalysisLogService
 
 MAX_PAYLOAD_PREVIEW_CHARS = 900
 
@@ -37,9 +38,11 @@ class QueueAdminService:
         self,
         repository: AiAnalysisRepository,
         queue_service: QueueService,
+        log_service: AIAnalysisLogService | None = None,
     ) -> None:
         self.repository = repository
         self.queue_service = queue_service
+        self.log_service = log_service
 
     def list_queue_names(self) -> tuple[str, ...]:
         return self.queue_service.list_queue_names()
@@ -169,6 +172,8 @@ class QueueAdminService:
                 trigger_type="manual_reprocess",
             )
         )
+        if self.log_service is not None:
+            await self.log_service.batch_created(new_batch)
 
         try:
             new_job = await self.queue_service.enqueue(
@@ -178,10 +183,26 @@ class QueueAdminService:
                 source_job.payload,
             )
         except Exception as exc:
-            await self.repository.batches.mark_batch_failed(new_batch.id, str(exc))
+            await self.repository.batches.mark_batch_failed(
+                new_batch.id,
+                str(exc),
+                error_type=type(exc).__name__,
+            )
+            if self.log_service is not None:
+                failed_batch = await self.repository.batches.get_batch(new_batch.id or 0)
+                await self.log_service.batch_failed(
+                    failed_batch or new_batch,
+                    batch_id=new_batch.id or 0,
+                    guild_id=new_batch.guild_id,
+                    channel_id=new_batch.channel_id,
+                    error=exc,
+                )
             raise
 
         await self.repository.batches.set_batch_job_id(new_batch.id, new_job.id)
+        new_batch.rq_job_id = new_job.id
+        if self.log_service is not None:
+            await self.log_service.batch_queued(new_batch, job_id=new_job.id)
         return ReprocessBatchResult(
             source_batch=source_batch,
             new_batch=new_batch,

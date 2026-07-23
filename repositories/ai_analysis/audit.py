@@ -11,6 +11,7 @@ class AuditRepository(BaseRepository):
             guild_id=row["guild_id"],
             channel_id=row["channel_id"],
             log_type=row["log_type"],
+            is_enabled=row["is_enabled"],
             deleted_at=cls._parse_datetime(row["deleted_at"]),
             updated_at=cls._parse_datetime(row["updated_at"]),
             created_at=cls._parse_datetime(row["created_at"]),
@@ -21,17 +22,29 @@ class AuditRepository(BaseRepository):
         config: AIAnalysisLogChannelConfig,
     ) -> AIAnalysisLogChannelConfig:
         async with self._database.connect() as connection:
+            if config.log_type == "message_batches":
+                await connection.execute(
+                    """
+                    UPDATE ai_analysis_log_channel_config
+                    SET is_enabled = FALSE,
+                        updated_at = CURRENT_TIMESTAMP
+                    WHERE guild_id = ? AND log_type = ? AND deleted_at IS NULL
+                    """,
+                    (config.guild_id, config.log_type),
+                )
             await connection.execute(
                 """
                 INSERT INTO ai_analysis_log_channel_config (
                     guild_id,
                     channel_id,
                     log_type,
+                    is_enabled,
                     deleted_at
                 )
-                VALUES (?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?)
                 ON CONFLICT(guild_id, channel_id, log_type) DO UPDATE SET
                     log_type = excluded.log_type,
+                    is_enabled = excluded.is_enabled,
                     deleted_at = excluded.deleted_at,
                     updated_at = CURRENT_TIMESTAMP
                 """,
@@ -39,6 +52,7 @@ class AuditRepository(BaseRepository):
                     config.guild_id,
                     config.channel_id,
                     config.log_type,
+                    config.is_enabled,
                     self._serialize_datetime(config.deleted_at),
                 ),
             )
@@ -65,12 +79,13 @@ class AuditRepository(BaseRepository):
         include_deleted: bool = False,
     ) -> AIAnalysisLogChannelConfig | None:
         query = """
-            SELECT id, guild_id, channel_id, log_type, deleted_at, updated_at, created_at
+            SELECT id, guild_id, channel_id, log_type, is_enabled,
+                   deleted_at, updated_at, created_at
             FROM ai_analysis_log_channel_config
             WHERE guild_id = ? AND channel_id = ? AND log_type = ?
         """
         if not include_deleted:
-            query += " AND deleted_at IS NULL"
+            query += " AND deleted_at IS NULL AND is_enabled = TRUE"
 
         async with self._database.connect() as connection:
             cursor = await connection.execute(query, (guild_id, channel_id, log_type))
@@ -85,7 +100,8 @@ class AuditRepository(BaseRepository):
         include_deleted: bool = False,
     ) -> list[AIAnalysisLogChannelConfig]:
         query = """
-            SELECT id, guild_id, channel_id, log_type, deleted_at, updated_at, created_at
+            SELECT id, guild_id, channel_id, log_type, is_enabled,
+                   deleted_at, updated_at, created_at
             FROM ai_analysis_log_channel_config
         """
         clauses: list[str] = []
@@ -95,6 +111,7 @@ class AuditRepository(BaseRepository):
             params.append(guild_id)
         if not include_deleted:
             clauses.append("deleted_at IS NULL")
+            clauses.append("is_enabled = TRUE")
         if clauses:
             query += " WHERE " + " AND ".join(clauses)
         query += " ORDER BY guild_id, channel_id"
@@ -115,25 +132,10 @@ class AuditRepository(BaseRepository):
             await connection.execute(
                 """
                 UPDATE ai_analysis_log_channel_config
-                SET deleted_at = CURRENT_TIMESTAMP,
+                SET is_enabled = FALSE,
+                    deleted_at = CURRENT_TIMESTAMP,
                     updated_at = CURRENT_TIMESTAMP
                 WHERE guild_id = ? AND channel_id = ? AND log_type = ? AND deleted_at IS NULL
-                """,
-                (guild_id, channel_id, log_type),
-            )
-            await connection.commit()
-
-    async def delete_log_channel_config(
-        self,
-        guild_id: int,
-        channel_id: int,
-        log_type: str,
-    ) -> None:
-        async with self._database.connect() as connection:
-            await connection.execute(
-                """
-                DELETE FROM ai_analysis_log_channel_config
-                WHERE guild_id = ? AND channel_id = ? AND log_type = ?
                 """,
                 (guild_id, channel_id, log_type),
             )

@@ -6,13 +6,16 @@ from datetime import UTC, datetime
 import discord
 from discord.ext import commands, tasks
 
+from bot_discord.integrations.discord.log_clients import BotDiscordLogClient
 from bot_discord.features.ai_analysis.application.services import AIAnalysisSetupService
 from domain.models import AIAnalysisBatch, AIAnalysisChannelConfig
 from infrastructure.queue.registry import get_queue_definition_by_handler
 from infrastructure.queue.service import QueueService
 from repositories.ai_analysis.ai_analysis_repository import AiAnalysisRepository
+from services.ai_analysis_logging import AIAnalysisLogService, LogEmbedField
 
 WORKER_HANDLER = "workers.ai_analysis_jobs.process_ai_analysis_batch"
+TRANSIENT_DISCORD_HTTP_STATUSES = {500, 502, 503, 504, 522, 523, 524}
 
 
 async def _resolve_channel(
@@ -70,6 +73,7 @@ async def _collect_messages(
 
 async def _disable_channel_config(
     repository: AiAnalysisRepository,
+    log_service: AIAnalysisLogService,
     config: AIAnalysisChannelConfig,
     *,
     reason: str,
@@ -84,6 +88,20 @@ async def _disable_channel_config(
         config.channel_id,
         reason,
     )
+    await log_service.failure(
+        guild_id=config.guild_id,
+        title="Canal de analise desativado",
+        description="Um canal monitorado foi desativado automaticamente.",
+        fields=[
+            LogEmbedField("Canal", f"<#{config.channel_id}>"),
+            LogEmbedField("Motivo", reason, inline=False),
+        ],
+    )
+
+
+def _is_transient_discord_http_error(exc: discord.HTTPException) -> bool:
+    status = getattr(exc, "status", None)
+    return isinstance(exc, discord.DiscordServerError) or status in TRANSIENT_DISCORD_HTTP_STATUSES
 
 
 def _serialize_attachment(attachment: discord.Attachment) -> dict[str, object]:
@@ -149,6 +167,7 @@ class AIAnalysisCollectionTask(commands.Cog):
         self.bot = bot
         self.repository = repository
         self.queue_service = queue_service
+        self.log_service = AIAnalysisLogService(repository, BotDiscordLogClient(bot))
         self.ai_analysis_collection_loop.start()
 
     def cog_unload(self) -> None:
@@ -177,6 +196,7 @@ class AIAnalysisCollectionTask(commands.Cog):
             ):
                 await _disable_channel_config(
                     self.repository,
+                    self.log_service,
                     config,
                     reason="channel has no active AI analysis rules",
                 )
@@ -213,6 +233,7 @@ class AIAnalysisCollectionTask(commands.Cog):
             if channel is None:
                 await _disable_channel_config(
                     self.repository,
+                    self.log_service,
                     config,
                     reason="channel not found or no longer visible to the bot",
                 )
@@ -226,6 +247,7 @@ class AIAnalysisCollectionTask(commands.Cog):
             except discord.Forbidden:
                 await _disable_channel_config(
                     self.repository,
+                    self.log_service,
                     config,
                     reason="missing access when reading channel history",
                 )
@@ -233,11 +255,33 @@ class AIAnalysisCollectionTask(commands.Cog):
             except discord.NotFound:
                 await _disable_channel_config(
                     self.repository,
+                    self.log_service,
                     config,
                     reason="channel no longer exists",
                 )
                 continue
             except discord.HTTPException as exc:
+                if _is_transient_discord_http_error(exc):
+                    logging.warning(
+                        "[ai_analysis] coleta ignorada por erro transitorio do Discord "
+                        "guild=%s channel=%s status=%s error=%s",
+                        config.guild_id,
+                        config.channel_id,
+                        getattr(exc, "status", None),
+                        exc,
+                    )
+                    continue
+
+                await self.log_service.failure(
+                    guild_id=config.guild_id,
+                    title="Falha ao coletar mensagens",
+                    description="O bot nao conseguiu ler o historico do canal monitorado.",
+                    fields=[
+                        LogEmbedField("Canal", f"<#{config.channel_id}>"),
+                        LogEmbedField("Erro", type(exc).__name__),
+                        LogEmbedField("Mensagem", str(exc), inline=False),
+                    ],
+                )
                 logging.exception(
                     "Failed to collect messages for guild %s channel %s: %s.",
                     config.guild_id,
@@ -268,6 +312,7 @@ class AIAnalysisCollectionTask(commands.Cog):
                     trigger_type="scheduled",
                 )
             )
+            await self.log_service.batch_created(batch)
 
             try:
                 job = await self.queue_service.enqueue(
@@ -280,6 +325,26 @@ class AIAnalysisCollectionTask(commands.Cog):
                 await self.repository.batches.mark_batch_failed(
                     batch.id,
                     str(exc),
+                    error_type=type(exc).__name__,
+                )
+                failed_batch = await self.repository.batches.get_batch(batch.id or 0)
+                await self.log_service.batch_failed(
+                    failed_batch,
+                    batch_id=batch.id or 0,
+                    guild_id=config.guild_id,
+                    channel_id=config.channel_id,
+                    error=exc,
+                )
+                await self.log_service.failure(
+                    guild_id=config.guild_id,
+                    title="Falha ao enfileirar batch",
+                    description="O bot coletou mensagens, mas nao conseguiu criar o job na fila.",
+                    fields=[
+                        LogEmbedField("Batch", str(batch.id or "-")),
+                        LogEmbedField("Canal", f"<#{config.channel_id}>"),
+                        LogEmbedField("Erro", type(exc).__name__),
+                        LogEmbedField("Mensagem", str(exc), inline=False),
+                    ],
                 )
                 logging.exception(
                     "[ai_analysis] falha ao enfileirar batch=%s guild=%s channel=%s: %s",
@@ -291,6 +356,11 @@ class AIAnalysisCollectionTask(commands.Cog):
                 continue
 
             await self.repository.batches.set_batch_job_id(batch.id, job.id)
+            batch.rq_job_id = job.id
+            await self.log_service.batch_queued(
+                batch,
+                job_id=job.id,
+            )
 
     @ai_analysis_collection_loop.before_loop
     async def before_ai_analysis_collection_loop(self) -> None:

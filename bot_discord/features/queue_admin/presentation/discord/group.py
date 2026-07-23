@@ -309,11 +309,18 @@ class QueueAdminGroup(BaseAdminGroup):
 
 
 async def setup(bot: commands.Bot) -> None:
+    from bot_discord.integrations.discord.log_clients import BotDiscordLogClient
+    from services.ai_analysis_logging import AIAnalysisLogService
+
     bot.tree.add_command(
         QueueAdminGroup(
             QueueAdminService(
                 bot.dependencies.repository,
                 bot.dependencies.queue_service,
+                AIAnalysisLogService(
+                    bot.dependencies.repository,
+                    BotDiscordLogClient(bot),
+                ),
             )
         )
     )

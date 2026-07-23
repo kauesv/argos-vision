@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS ai_analysis_log_channel_config (
     guild_id BIGINT NOT NULL,
     channel_id BIGINT NOT NULL,
     log_type TEXT NOT NULL,
+    is_enabled BOOLEAN NOT NULL DEFAULT TRUE,
     deleted_at TIMESTAMPTZ NULL,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -173,6 +174,7 @@ CREATE TABLE IF NOT EXISTS ai_analysis_batch (
     trigger_type TEXT NOT NULL DEFAULT 'unknown' CHECK (trigger_type IN ('scheduled', 'manual_reprocess', 'retry', 'unknown')),
     attempt_count INTEGER NOT NULL DEFAULT 0,
     rq_job_id TEXT NULL,
+    log_message_id TEXT NULL,
     error_type TEXT NULL,
     error_message TEXT NULL,
     processing_started_at TIMESTAMPTZ NULL,
@@ -186,6 +188,10 @@ CREATE TABLE IF NOT EXISTS ai_analysis_batch (
 
 CREATE INDEX IF NOT EXISTS idx_ai_analysis_batch_rq_job_id
     ON ai_analysis_batch (rq_job_id);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_ai_analysis_log_channel_message_batches_enabled
+    ON ai_analysis_log_channel_config (guild_id, log_type)
+    WHERE log_type = 'message_batches' AND is_enabled = TRUE AND deleted_at IS NULL;
 
 CREATE INDEX IF NOT EXISTS idx_ai_analysis_batch_guild_id_id_desc
     ON ai_analysis_batch (guild_id, id DESC);

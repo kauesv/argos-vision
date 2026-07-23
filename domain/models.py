@@ -32,6 +32,7 @@ class AIAnalysisLogChannelConfig:
     guild_id: int = 0
     channel_id: int = 0
     log_type: str = ""
+    is_enabled: bool = True
     deleted_at: datetime | None = None
     updated_at: datetime | None = None
     created_at: datetime | None = None
@@ -154,6 +155,7 @@ class AIAnalysisBatch:
     trigger_type: BatchTriggerType = "unknown"
     attempt_count: int = 0
     rq_job_id: str | None = None
+    log_message_id: str | None = None
     error_type: str | None = None
     error_message: str | None = None
     processing_started_at: datetime | None = None

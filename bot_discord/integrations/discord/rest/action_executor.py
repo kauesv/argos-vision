@@ -201,6 +201,51 @@ class DiscordActionExecutor:
         )
         return data if isinstance(data, dict) else {}
 
+    async def send_channel_embed(
+        self,
+        channel_id: int,
+        embed: dict[str, Any],
+        *,
+        content: str | None = None,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "embeds": [embed],
+            "allowed_mentions": {"parse": []},
+        }
+        if content is not None:
+            payload["content"] = content[:2000]
+
+        data = await self._request(
+            "POST",
+            f"/channels/{channel_id}/messages",
+            json=payload,
+            expected_statuses={200},
+        )
+        return data if isinstance(data, dict) else {}
+
+    async def edit_channel_embed(
+        self,
+        channel_id: int,
+        message_id: str,
+        embed: dict[str, Any],
+        *,
+        content: str | None = None,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "embeds": [embed],
+            "allowed_mentions": {"parse": []},
+        }
+        if content is not None:
+            payload["content"] = content[:2000]
+
+        data = await self._request(
+            "PATCH",
+            f"/channels/{channel_id}/messages/{message_id}",
+            json=payload,
+            expected_statuses={200},
+        )
+        return data if isinstance(data, dict) else {}
+
     async def send_dm(
         self,
         user_id: int,

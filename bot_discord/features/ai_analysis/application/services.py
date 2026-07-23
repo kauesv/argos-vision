@@ -376,7 +376,7 @@ class AIAnalysisConfigurationService:
         channel_id: int,
         log_type: str,
     ) -> None:
-        await self.repository.audits.delete_log_channel_config(guild_id, channel_id, log_type)
+        await self.repository.audits.soft_delete_log_channel_config(guild_id, channel_id, log_type)
 
     async def list_model_configs(self, guild_id: int) -> list[AIAnalysisModelConfig]:
         return await self.repository.providers.list_model_configs(guild_id)

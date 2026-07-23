@@ -20,6 +20,7 @@ class BatchRepository(BaseRepository):
             trigger_type=row["trigger_type"],
             attempt_count=row["attempt_count"],
             rq_job_id=row["rq_job_id"],
+            log_message_id=row["log_message_id"],
             error_type=row["error_type"],
             error_message=row["error_message"],
             processing_started_at=cls._parse_datetime(row["processing_started_at"]),
@@ -45,13 +46,14 @@ class BatchRepository(BaseRepository):
                     trigger_type,
                     attempt_count,
                     rq_job_id,
+                    log_message_id,
                     error_type,
                     error_message,
                     processing_started_at,
                     finished_at,
                     processed_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 RETURNING id
                 """,
                 (
@@ -66,6 +68,7 @@ class BatchRepository(BaseRepository):
                     batch.trigger_type,
                     batch.attempt_count,
                     batch.rq_job_id,
+                    batch.log_message_id,
                     batch.error_type,
                     batch.error_message,
                     self._serialize_datetime(batch.processing_started_at),
@@ -87,7 +90,7 @@ class BatchRepository(BaseRepository):
                 """
                 SELECT id, guild_id, channel_id, queue_name, source_batch_id,
                        start_message_at, end_message_at, message_count, status,
-                       trigger_type, attempt_count, rq_job_id, error_type,
+                       trigger_type, attempt_count, rq_job_id, log_message_id, error_type,
                        error_message, processing_started_at, finished_at,
                        processed_at, updated_at, created_at
                 FROM ai_analysis_batch
@@ -105,7 +108,7 @@ class BatchRepository(BaseRepository):
                 """
                 SELECT id, guild_id, channel_id, queue_name, source_batch_id,
                        start_message_at, end_message_at, message_count, status,
-                       trigger_type, attempt_count, rq_job_id, error_type,
+                       trigger_type, attempt_count, rq_job_id, log_message_id, error_type,
                        error_message, processing_started_at, finished_at,
                        processed_at, updated_at, created_at
                 FROM ai_analysis_batch
@@ -125,7 +128,7 @@ class BatchRepository(BaseRepository):
                 """
                 SELECT id, guild_id, channel_id, queue_name, source_batch_id,
                        start_message_at, end_message_at, message_count, status,
-                       trigger_type, attempt_count, rq_job_id, error_type,
+                       trigger_type, attempt_count, rq_job_id, log_message_id, error_type,
                        error_message, processing_started_at, finished_at,
                        processed_at, updated_at, created_at
                 FROM ai_analysis_batch
@@ -149,7 +152,7 @@ class BatchRepository(BaseRepository):
                 """
                 SELECT id, guild_id, channel_id, queue_name, source_batch_id,
                        start_message_at, end_message_at, message_count, status,
-                       trigger_type, attempt_count, rq_job_id, error_type,
+                       trigger_type, attempt_count, rq_job_id, log_message_id, error_type,
                        error_message, processing_started_at, finished_at,
                        processed_at, updated_at, created_at
                 FROM ai_analysis_batch
@@ -181,7 +184,7 @@ class BatchRepository(BaseRepository):
                 f"""
                 SELECT id, guild_id, channel_id, queue_name, source_batch_id,
                        start_message_at, end_message_at, message_count, status,
-                       trigger_type, attempt_count, rq_job_id, error_type,
+                       trigger_type, attempt_count, rq_job_id, log_message_id, error_type,
                        error_message, processing_started_at, finished_at,
                        processed_at, updated_at, created_at
                 FROM ai_analysis_batch
@@ -232,6 +235,19 @@ class BatchRepository(BaseRepository):
 
     async def set_batch_job_id(self, batch_id: int, rq_job_id: str) -> None:
         await self._update_batch_status(batch_id, status="pending", rq_job_id=rq_job_id)
+
+    async def set_batch_log_message_id(self, batch_id: int, log_message_id: str) -> None:
+        async with self._database.connect() as connection:
+            await connection.execute(
+                """
+                UPDATE ai_analysis_batch
+                SET log_message_id = ?,
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE id = ?
+                """,
+                (log_message_id, batch_id),
+            )
+            await connection.commit()
 
     async def mark_batch_processing(self, batch_id: int) -> None:
         await self._update_batch_status(
