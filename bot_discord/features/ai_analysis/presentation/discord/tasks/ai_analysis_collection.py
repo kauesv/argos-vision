@@ -49,8 +49,10 @@ async def _collect_messages(
     async for message in channel.history(**history_kwargs):
         if message.author.bot:
             bot_count += 1
+            continue
         if message.webhook_id is not None:
             webhook_count += 1
+            continue
         messages.append(message)
 
     logging.info(

@@ -12,13 +12,19 @@ from domain.models import AIAnalysisModelConfig, AIAnalysisRuleWithActions
 
 class AIAnalysisViolation(BaseModel):
     message_id: int = Field(
-        description="Exact ID of the Discord message that violated the configured rule."
+        description=(
+            "Exact ID of one representative Discord message that clearly violated "
+            "the configured rule for this user in this batch."
+        )
     )
     message_content: str = Field(
-        description="Exact content of the matched Discord message, copied without modification."
+        description=(
+            "Exact content of the representative matched Discord message, copied "
+            "without modification."
+        )
     )
     user_id: int = Field(
-        description="Exact author_id of the matched Discord message."
+        description="Exact author_id of the user who violated the configured rule."
     )
     rule_id: int = Field(
         description="Exact ID of the configured rule that was violated."
@@ -69,8 +75,8 @@ class AIAnalysisResult(BaseModel):
         default_factory=list,
         description=(
             "All deduplicated violations found across every configured rule "
-            "and every analyzed message. Include every clear matching "
-            "(message_id, rule_id) pair; do not stop after the first matching rule."
+            "and every analyzed user. Include at most one violation for each "
+            "unique (user_id, rule_id) pair in the batch."
         ),
     )
 
@@ -183,7 +189,8 @@ and metadata. </rule>
 <violation_mapping>
 <rule>
   Every violation must reference exactly one configured rule, one message,
-  and the author of that message.
+  and the author of that message. The message is the representative evidence
+  for the user's violation of that rule in this batch.
 </rule>
 
 <rule>
@@ -194,12 +201,23 @@ and metadata. </rule>
 <rule>
   Do not limit the response to the first matching rule, the highest-severity
   rule, or one violation per message. Return one violation for every clear
-  configured-rule match.
+  user-rule match.
 </rule>
 
 <rule>
-  Return at most one violation for each unique combination of message_id
-  and rule_id.
+  Return at most one violation for each unique combination of user_id
+  and rule_id in the batch.
+</rule>
+
+<rule>
+  If the same user clearly violates the same rule in multiple messages in
+  the batch, collapse those matches into a single violation. Use the earliest
+  clear matching message as the representative message_id and message_content.
+</rule>
+
+<rule>
+  If the same user clearly violates multiple configured rules, return one
+  violation for each unique user_id and rule_id pair.
 </rule>
 
 <rule>
@@ -209,7 +227,7 @@ and metadata. </rule>
 
 <field_integrity>
 <rule>
-  Copy message_id from the matched message's id field.
+  Copy message_id from the representative matched message's id field.
 </rule>
 
 <rule>
@@ -217,8 +235,8 @@ and metadata. </rule>
 </rule>
 
 <rule>
-  Copy message_content from the matched message's content field without
-  paraphrasing, correcting, translating, or expanding it.
+  Copy message_content from the representative matched message's content field
+  without paraphrasing, correcting, translating, or expanding it.
 </rule>
 
 <rule>
@@ -293,8 +311,8 @@ Before returning the result, verify internally that:
 3. copied rule fields exactly match the configured rule;
 4. copied message fields exactly match the input message;
 5. every configured rule was evaluated against every message;
-6. no message_id and rule_id pair is duplicated;
-7. every clear violation for every configured rule was included;
+6. no user_id and rule_id pair is duplicated;
+7. every clear user-rule violation for every configured rule was included;
 8. every rationale is grounded in observable evidence;
 9. uncertain cases were excluded;
 10. the final object conforms to the structured output schema.
