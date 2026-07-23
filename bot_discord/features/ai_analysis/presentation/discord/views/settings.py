@@ -686,7 +686,7 @@ class NotificationActionConfigModal(BaseActionConfigModal):
             min_length=1,
             max_length=1000,
             style=discord.TextStyle.paragraph,
-            placeholder="Ex.: Ola {user_mention}, pare com isso.",
+            placeholder="Ex.: {user_mention}, sua mensagem violou: {rule_description}",
             default=existing_action.message_template if existing_action is not None else None,
         )
         self.add_item(self.notification_delivery)
@@ -2777,6 +2777,17 @@ class ActionTypeSelectionView(ActionSubView):
             colour=discord.Colour.green(),
         )
         embed.add_field(name="Tipo selecionado", value=f"`{selected}`", inline=False)
+        if self.selected_action_type == "notification":
+            embed.add_field(
+                name="Exemplo de template",
+                value="`{user_mention}, sua mensagem violou: {rule_description}`",
+                inline=False,
+            )
+            embed.add_field(
+                name="Tags disponiveis",
+                value=", ".join(f"`{{{tag}}}`" for tag in NOTIFICATION_TEMPLATE_TAGS),
+                inline=False,
+            )
         return embed
 
     @discord.ui.button(label="Continuar", style=discord.ButtonStyle.success, row=1)

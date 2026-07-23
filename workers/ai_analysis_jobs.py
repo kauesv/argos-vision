@@ -3,15 +3,235 @@ from typing import Any
 
 from langchain_core.tracers.langchain import wait_for_all_tracers
 
-from services.llms.ai_analysis import AIAnalysisService
+from bot_discord.integrations.discord.rest.action_executor import (
+    DiscordActionError,
+    DiscordActionExecutor,
+)
 from config import get_settings
 from database.connection import Database
+from domain.models import AIAnalysisActionConfig, AIAnalysisRuleWithActions
 from repositories.ai_analysis.ai_analysis_repository import AiAnalysisRepository
+from services.llms.ai_analysis import AIAnalysisService, AIAnalysisViolation
 
 
 def _is_rate_limit_error(exc: Exception) -> bool:
     status_code = getattr(exc, "status_code", None)
     return status_code == 429 or "status code: 429" in str(exc)
+
+
+def _build_actions_by_rule_id(
+    rules: list[AIAnalysisRuleWithActions],
+) -> dict[int, list[AIAnalysisActionConfig]]:
+    actions_by_rule_id: dict[int, list[AIAnalysisActionConfig]] = {}
+    for rule_with_actions in rules:
+        rule_id = rule_with_actions.rule.id
+        if rule_id is None:
+            continue
+
+        sorted_actions = sorted(
+            rule_with_actions.actions,
+            key=lambda item: (item.rule_action.execution_order, item.rule_action.id or 0),
+        )
+        actions_by_rule_id[rule_id] = [item.action for item in sorted_actions]
+    return actions_by_rule_id
+
+
+def _build_messages_by_id(payload: dict[str, Any]) -> dict[int, dict[str, Any]]:
+    messages_by_id: dict[int, dict[str, Any]] = {}
+    for message in payload.get("messages", []):
+        if not isinstance(message, dict):
+            continue
+        message_id = message.get("id")
+        if isinstance(message_id, int):
+            messages_by_id[message_id] = message
+    return messages_by_id
+
+
+def _build_action_reason(
+    *,
+    batch_id: int,
+    action: AIAnalysisActionConfig,
+    violation: AIAnalysisViolation,
+) -> str:
+    return (
+        "Argos Vision AI Analysis "
+        f"batch={batch_id} action={action.id} rule={violation.rule_id} "
+        f"message={violation.message_id}"
+    )
+
+
+def _format_notification_message(
+    *,
+    action: AIAnalysisActionConfig,
+    violation: AIAnalysisViolation,
+    guild_id: int,
+    channel_id: int,
+    message: dict[str, Any] | None,
+    reason: str,
+) -> str:
+    template = (
+        action.message_template
+        or "{user_mention}, sua mensagem violou a regra: {rule_description}"
+    )
+    user_name = (
+        str(message.get("author") or violation.user_id)
+        if message
+        else str(violation.user_id)
+    )
+    values = {
+        "guild_id": guild_id,
+        "guild_name": str(guild_id),
+        "user_id": violation.user_id,
+        "user_name": user_name,
+        "user_mention": f"<@{violation.user_id}>",
+        "channel_id": channel_id,
+        "channel_mention": f"<#{channel_id}>",
+        "message_id": violation.message_id,
+        "message_content": violation.message_content,
+        "rule_id": violation.rule_id,
+        "rule_type": violation.rule_type,
+        "rule_description": violation.violation_description,
+        "severity": violation.severity,
+        "rationale": violation.rationale,
+        "reason": reason,
+    }
+    try:
+        return template.format(**values)
+    except (KeyError, ValueError) as exc:
+        raise ValueError(f"Template de notification invalido na action {action.id}.") from exc
+
+
+async def _execute_action(
+    *,
+    executor: DiscordActionExecutor,
+    batch_id: int,
+    guild_id: int,
+    channel_id: int,
+    action: AIAnalysisActionConfig,
+    violation: AIAnalysisViolation,
+    message: dict[str, Any] | None,
+) -> None:
+    reason = _build_action_reason(
+        batch_id=batch_id,
+        action=action,
+        violation=violation,
+    )
+
+    if action.action_type == "ban":
+        await executor.ban_user(
+            guild_id,
+            violation.user_id,
+            delete_message_seconds=action.delete_message_seconds or 0,
+            reason=reason,
+        )
+    elif action.action_type == "kick":
+        await executor.kick_user(
+            guild_id,
+            violation.user_id,
+            reason=reason,
+        )
+    elif action.action_type == "mute":
+        await executor.timeout_user(
+            guild_id,
+            violation.user_id,
+            duration_seconds=action.duration_seconds or 3600,
+            reason=reason,
+        )
+    elif action.action_type == "add_role":
+        if action.role_id is None:
+            raise ValueError(f"Action {action.id} add_role sem role_id.")
+        await executor.add_role(
+            guild_id,
+            violation.user_id,
+            action.role_id,
+            reason=reason,
+        )
+    elif action.action_type == "notification":
+        content = _format_notification_message(
+            action=action,
+            violation=violation,
+            guild_id=guild_id,
+            channel_id=channel_id,
+            message=message,
+            reason=reason,
+        )
+        if action.notification_delivery == "dm":
+            await executor.send_dm(violation.user_id, content)
+        elif action.notification_delivery == "channel":
+            await executor.send_channel_message(
+                channel_id,
+                content,
+                allowed_user_mentions=[violation.user_id],
+            )
+        else:
+            raise ValueError(
+                f"Action {action.id} notification_delivery invalido: {action.notification_delivery}."
+            )
+    else:
+        raise ValueError(f"Tipo de acao invalido: {action.action_type}.")
+
+
+async def _execute_violation_actions(
+    *,
+    token: str,
+    batch_id: int,
+    guild_id: int,
+    channel_id: int,
+    violations: list[AIAnalysisViolation],
+    rules: list[AIAnalysisRuleWithActions],
+    payload: dict[str, Any],
+) -> None:
+    if not violations:
+        return
+
+    actions_by_rule_id = _build_actions_by_rule_id(rules)
+    messages_by_id = _build_messages_by_id(payload)
+
+    async with DiscordActionExecutor(token) as executor:
+        for violation in violations:
+            actions = actions_by_rule_id.get(violation.rule_id, [])
+            if not actions:
+                print(
+                    "[ai_analysis_worker] violacao sem acoes configuradas "
+                    f"batch={batch_id} guild={guild_id} channel={channel_id} "
+                    f"rule={violation.rule_id} message={violation.message_id}"
+                )
+                continue
+
+            print(
+                "[ai_analysis_worker] executando acoes da violacao "
+                f"batch={batch_id} guild={guild_id} channel={channel_id} "
+                f"rule={violation.rule_id} message={violation.message_id} "
+                f"user={violation.user_id} actions={len(actions)}"
+            )
+            for action in actions:
+                try:
+                    await _execute_action(
+                        executor=executor,
+                        batch_id=batch_id,
+                        guild_id=guild_id,
+                        channel_id=channel_id,
+                        action=action,
+                        violation=violation,
+                        message=messages_by_id.get(violation.message_id),
+                    )
+                except (DiscordActionError, ValueError) as exc:
+                    print(
+                        "[ai_analysis_worker] falha ao executar acao "
+                        f"batch={batch_id} guild={guild_id} channel={channel_id} "
+                        f"rule={violation.rule_id} message={violation.message_id} "
+                        f"user={violation.user_id} action={action.id} "
+                        f"type={action.action_type} error_type={type(exc).__name__} "
+                        f"error={exc}"
+                    )
+                    continue
+                else:
+                    print(
+                        "[ai_analysis_worker] acao executada "
+                        f"batch={batch_id} rule={violation.rule_id} "
+                        f"message={violation.message_id} action={action.id} "
+                        f"type={action.action_type}"
+                    )
 
 
 def process_ai_analysis_batch(batch_id: int, payload: dict[str, Any]) -> None:
@@ -44,7 +264,7 @@ async def _process_ai_analysis_batch(batch_id: int, payload: dict[str, Any]) -> 
                 raise ValueError(
                     "Nenhuma regra de IA configurada para "
                     f"guild={batch.guild_id} channel={batch.channel_id}."
-                )
+            )
 
             messages_count = len(payload_with_batch.get("messages", []))
             print(
@@ -73,7 +293,15 @@ async def _process_ai_analysis_batch(batch_id: int, payload: dict[str, Any]) -> 
                 f"{result.model_dump_json(indent=2, ensure_ascii=False)}"
             )
 
-            # ACTION
+            await _execute_violation_actions(
+                token=settings.discord_token,
+                batch_id=batch_id,
+                guild_id=batch.guild_id,
+                channel_id=batch.channel_id,
+                violations=result.violations,
+                rules=rules,
+                payload=payload_with_batch,
+            )
 
             # RELATORIO - CANAL LOG
 
@@ -99,7 +327,7 @@ async def _process_ai_analysis_batch(batch_id: int, payload: dict[str, Any]) -> 
                     else None
                 )
                 print(
-                    "[ai_analysis_worker] rate limit da IA "
+                    "[ai_analysis_worker] rate limit durante processamento "
                     f"batch={batch_id} guild={guild_id} channel={channel_id} "
                     f"provider={provider} model={model} "
                     f"error_type={type(exc).__name__} error={exc}"

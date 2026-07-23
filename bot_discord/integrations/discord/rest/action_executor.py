@@ -1,0 +1,326 @@
+from __future__ import annotations
+
+import asyncio
+from datetime import UTC, datetime, timedelta
+from typing import Any
+from urllib.parse import quote
+
+import httpx
+
+
+class DiscordActionError(RuntimeError):
+    """Base error for Discord action execution failures."""
+
+
+class DiscordActionHTTPError(DiscordActionError):
+    def __init__(
+        self,
+        *,
+        method: str,
+        path: str,
+        status_code: int,
+        message: str,
+        code: int | None = None,
+    ) -> None:
+        self.method = method
+        self.path = path
+        self.status_code = status_code
+        self.code = code
+        self.message = message
+        super().__init__(self._format_message())
+
+    def _format_message(self) -> str:
+        code_suffix = f" code={self.code}" if self.code is not None else ""
+        return (
+            f"Discord API request failed: {self.method} {self.path} "
+            f"status={self.status_code}{code_suffix} message={self.message}"
+        )
+
+
+class DiscordActionExecutor:
+    BASE_URL = "https://discord.com/api/v10"
+
+    def __init__(
+        self,
+        token: str,
+        *,
+        client: httpx.AsyncClient | None = None,
+        max_retries: int = 3,
+        timeout_seconds: float = 30.0,
+    ) -> None:
+        self._token = token
+        self._client = client
+        self._owns_client = client is None
+        self._max_retries = max_retries
+        self._timeout_seconds = timeout_seconds
+
+    async def __aenter__(self) -> DiscordActionExecutor:
+        self._ensure_client()
+        return self
+
+    async def __aexit__(self, *args: object) -> None:
+        await self.close()
+
+    async def close(self) -> None:
+        if self._owns_client and self._client is not None:
+            await self._client.aclose()
+            self._client = None
+
+    async def ban_user(
+        self,
+        guild_id: int,
+        user_id: int,
+        *,
+        delete_message_seconds: int = 0,
+        reason: str | None = None,
+    ) -> None:
+        if not 0 <= delete_message_seconds <= 604800:
+            raise ValueError("delete_message_seconds deve estar entre 0 e 604800.")
+
+        await self._request(
+            "PUT",
+            f"/guilds/{guild_id}/bans/{user_id}",
+            json={"delete_message_seconds": delete_message_seconds},
+            reason=reason,
+            expected_statuses={204},
+        )
+
+    async def kick_user(
+        self,
+        guild_id: int,
+        user_id: int,
+        *,
+        reason: str | None = None,
+    ) -> None:
+        await self._request(
+            "DELETE",
+            f"/guilds/{guild_id}/members/{user_id}",
+            reason=reason,
+            expected_statuses={204},
+        )
+
+    async def timeout_user(
+        self,
+        guild_id: int,
+        user_id: int,
+        *,
+        duration_seconds: int,
+        reason: str | None = None,
+    ) -> None:
+        if not 1 <= duration_seconds <= 2419200:
+            raise ValueError("duration_seconds deve estar entre 1 e 2419200.")
+
+        until = datetime.now(UTC) + timedelta(seconds=duration_seconds)
+        await self._request(
+            "PATCH",
+            f"/guilds/{guild_id}/members/{user_id}",
+            json={"communication_disabled_until": until.isoformat()},
+            reason=reason,
+            expected_statuses={200},
+        )
+
+    async def remove_timeout(
+        self,
+        guild_id: int,
+        user_id: int,
+        *,
+        reason: str | None = None,
+    ) -> None:
+        await self._request(
+            "PATCH",
+            f"/guilds/{guild_id}/members/{user_id}",
+            json={"communication_disabled_until": None},
+            reason=reason,
+            expected_statuses={200},
+        )
+
+    async def add_role(
+        self,
+        guild_id: int,
+        user_id: int,
+        role_id: int,
+        *,
+        reason: str | None = None,
+    ) -> None:
+        await self._request(
+            "PUT",
+            f"/guilds/{guild_id}/members/{user_id}/roles/{role_id}",
+            reason=reason,
+            expected_statuses={204},
+        )
+
+    async def remove_role(
+        self,
+        guild_id: int,
+        user_id: int,
+        role_id: int,
+        *,
+        reason: str | None = None,
+    ) -> None:
+        await self._request(
+            "DELETE",
+            f"/guilds/{guild_id}/members/{user_id}/roles/{role_id}",
+            reason=reason,
+            expected_statuses={204},
+        )
+
+    async def send_channel_message(
+        self,
+        channel_id: int,
+        content: str,
+        *,
+        allowed_user_mentions: list[int] | None = None,
+        allowed_role_mentions: list[int] | None = None,
+    ) -> dict[str, Any]:
+        content = content.strip()
+        if not content:
+            raise ValueError("content nao pode ser vazio.")
+        if len(content) > 2000:
+            raise ValueError("content nao pode ter mais de 2000 caracteres.")
+
+        payload: dict[str, Any] = {
+            "content": content,
+            "allowed_mentions": self._build_allowed_mentions(
+                allowed_user_mentions=allowed_user_mentions,
+                allowed_role_mentions=allowed_role_mentions,
+            ),
+        }
+        data = await self._request(
+            "POST",
+            f"/channels/{channel_id}/messages",
+            json=payload,
+            expected_statuses={200},
+        )
+        return data if isinstance(data, dict) else {}
+
+    async def send_dm(
+        self,
+        user_id: int,
+        content: str,
+    ) -> dict[str, Any]:
+        content = content.strip()
+        if not content:
+            raise ValueError("content nao pode ser vazio.")
+        if len(content) > 2000:
+            raise ValueError("content nao pode ter mais de 2000 caracteres.")
+
+        dm_channel = await self._request(
+            "POST",
+            "/users/@me/channels",
+            json={"recipient_id": str(user_id)},
+            expected_statuses={200},
+        )
+        if not isinstance(dm_channel, dict) or not dm_channel.get("id"):
+            raise DiscordActionError(f"Discord API did not return a DM channel for user {user_id}.")
+
+        data = await self._request(
+            "POST",
+            f"/channels/{dm_channel['id']}/messages",
+            json={
+                "content": content,
+                "allowed_mentions": {"parse": []},
+            },
+            expected_statuses={200},
+        )
+        return data if isinstance(data, dict) else {}
+
+    def _ensure_client(self) -> httpx.AsyncClient:
+        if self._client is None:
+            self._client = httpx.AsyncClient(
+                base_url=self.BASE_URL,
+                timeout=self._timeout_seconds,
+            )
+        return self._client
+
+    async def _request(
+        self,
+        method: str,
+        path: str,
+        *,
+        json: dict[str, Any] | None = None,
+        reason: str | None = None,
+        expected_statuses: set[int],
+    ) -> Any:
+        client = self._ensure_client()
+        headers = self._headers(reason=reason)
+
+        for attempt in range(self._max_retries + 1):
+            response = await client.request(method, path, json=json, headers=headers)
+            if response.status_code in expected_statuses:
+                return self._response_data(response)
+
+            if response.status_code == 429 and attempt < self._max_retries:
+                retry_after = self._retry_after(response)
+                await asyncio.sleep(retry_after)
+                continue
+
+            if response.status_code >= 500 and attempt < self._max_retries:
+                await asyncio.sleep(1 + attempt * 2)
+                continue
+
+            self._raise_http_error(method, path, response)
+
+        raise DiscordActionError(f"Discord API request exhausted retries: {method} {path}")
+
+    def _headers(self, *, reason: str | None) -> dict[str, str]:
+        headers = {
+            "Authorization": f"Bot {self._token}",
+            "Content-Type": "application/json",
+        }
+        if reason:
+            headers["X-Audit-Log-Reason"] = quote(reason, safe="")
+        return headers
+
+    @staticmethod
+    def _build_allowed_mentions(
+        *,
+        allowed_user_mentions: list[int] | None,
+        allowed_role_mentions: list[int] | None,
+    ) -> dict[str, Any]:
+        allowed_mentions: dict[str, Any] = {"parse": []}
+        if allowed_user_mentions:
+            allowed_mentions["users"] = [str(user_id) for user_id in allowed_user_mentions]
+        if allowed_role_mentions:
+            allowed_mentions["roles"] = [str(role_id) for role_id in allowed_role_mentions]
+        return allowed_mentions
+
+    @staticmethod
+    def _response_data(response: httpx.Response) -> Any:
+        if not response.content:
+            return None
+        return response.json()
+
+    @staticmethod
+    def _retry_after(response: httpx.Response) -> float:
+        try:
+            data = response.json()
+        except ValueError:
+            return 1.0
+
+        retry_after = data.get("retry_after", 1.0)
+        try:
+            return float(retry_after)
+        except (TypeError, ValueError):
+            return 1.0
+
+    @staticmethod
+    def _raise_http_error(method: str, path: str, response: httpx.Response) -> None:
+        message = response.text
+        code = None
+        try:
+            data = response.json()
+        except ValueError:
+            data = None
+
+        if isinstance(data, dict):
+            message = str(data.get("message") or message)
+            raw_code = data.get("code")
+            code = raw_code if isinstance(raw_code, int) else None
+
+        raise DiscordActionHTTPError(
+            method=method,
+            path=path,
+            status_code=response.status_code,
+            message=message,
+            code=code,
+        )
