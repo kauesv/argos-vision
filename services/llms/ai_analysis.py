@@ -40,11 +40,29 @@ class AIAnalysisViolation(BaseModel):
     )
 
 
+class AIAnalysisSummary(BaseModel):
+    messages_analyzed: int = Field(
+        ge=0,
+        description="Number of Discord messages analyzed in the batch.",
+    )
+    rules_evaluated: int = Field(
+        ge=0,
+        description="Number of configured moderation rules evaluated.",
+    )
+    violations_identified: int = Field(
+        ge=0,
+        description="Number of violations identified in the batch.",
+    )
+    clear_violations_found: bool = Field(
+        description="Whether at least one clear configured-rule violation was found.",
+    )
+
+
 class AIAnalysisResult(BaseModel):
-    summary: str = Field(
+    summary: AIAnalysisSummary = Field(
         description=(
-            "Brief factual summary stating the number of analyzed messages "
-            "and detected violations."
+            "Structured factual summary with analyzed message count, evaluated "
+            "rule count, violation count, and whether any clear violation was found."
         )
     )
     violations: list[AIAnalysisViolation] = Field(
@@ -246,11 +264,11 @@ Return an empty violations list when:
 </empty_result_policy>
 
 <summary_requirements>
-The summary must briefly state:
-- how many messages were analyzed;
-- how many configured rules were evaluated;
-- how many violations were identified;
-- whether no clear configured-rule violation was found.
+Return summary as an object with exactly these fields:
+- messages_analyzed: integer count of analyzed messages;
+- rules_evaluated: integer count of configured rules evaluated;
+- violations_identified: integer count of violations identified;
+- clear_violations_found: boolean true only when violations_identified is greater than 0.
 
 Do not introduce new rules, recommendations, or unsupported conclusions
 in the summary.

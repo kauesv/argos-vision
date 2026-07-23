@@ -24,6 +24,10 @@ class Settings(BaseSettings):
     rq_result_ttl: int = Field(default=172800, alias="RQ_RESULT_TTL")
     rq_failure_ttl: int = Field(default=1209600, alias="RQ_FAILURE_TTL")
     rq_retry_max: int = Field(default=2, alias="RQ_RETRY_MAX")
+    rq_retry_interval_seconds: int = Field(
+        default=120,
+        alias="RQ_RETRY_INTERVAL_SECONDS",
+    )
     rq_job_ttl: int | None = Field(default=1800, alias="RQ_JOB_TTL")
 
     api_key_encryption_key: str | None = Field(default=None, alias="API_KEY_ENCRYPTION_KEY")

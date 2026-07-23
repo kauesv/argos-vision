@@ -30,6 +30,7 @@ class QueuePolicy:
     result_ttl: int
     failure_ttl: int
     retry_max: int
+    retry_interval_seconds: int
     job_ttl: int | None = None
 
 
@@ -91,7 +92,10 @@ class QueueService:
     def _build_retry(self) -> Retry | None:
         if self._policy.retry_max <= 0:
             return None
-        return Retry(max=self._policy.retry_max)
+        return Retry(
+            max=self._policy.retry_max,
+            interval=max(0, self._policy.retry_interval_seconds),
+        )
 
     @staticmethod
     def _payload_from_job(job: Job | None) -> dict[str, Any] | None:

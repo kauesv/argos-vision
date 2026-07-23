@@ -9,6 +9,11 @@ from database.connection import Database
 from repositories.ai_analysis.ai_analysis_repository import AiAnalysisRepository
 
 
+def _is_rate_limit_error(exc: Exception) -> bool:
+    status_code = getattr(exc, "status_code", None)
+    return status_code == 429 or "status code: 429" in str(exc)
+
+
 def process_ai_analysis_batch(batch_id: int, payload: dict[str, Any]) -> None:
     asyncio.run(_process_ai_analysis_batch(batch_id, payload))
 
@@ -80,6 +85,25 @@ async def _process_ai_analysis_batch(batch_id: int, payload: dict[str, Any]) -> 
                     batch.end_message_at,
                 )
         except Exception as exc:
+            if _is_rate_limit_error(exc):
+                guild_id = batch.guild_id if batch is not None else payload.get("guild_id")
+                channel_id = batch.channel_id if batch is not None else payload.get("channel_id")
+                provider = (
+                    model_config.organization
+                    if "model_config" in locals() and model_config is not None
+                    else None
+                )
+                model = (
+                    model_config.model
+                    if "model_config" in locals() and model_config is not None
+                    else None
+                )
+                print(
+                    "[ai_analysis_worker] rate limit da IA "
+                    f"batch={batch_id} guild={guild_id} channel={channel_id} "
+                    f"provider={provider} model={model} "
+                    f"error_type={type(exc).__name__} error={exc}"
+                )
             await repository.batches.mark_batch_failed(
                 batch_id,
                 str(exc),
