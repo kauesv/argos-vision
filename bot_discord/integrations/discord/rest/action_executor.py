@@ -39,6 +39,7 @@ class DiscordActionHTTPError(DiscordActionError):
 
 class DiscordActionExecutor:
     BASE_URL = "https://discord.com/api/v10"
+    ADMINISTRATOR_PERMISSION = 0x8
 
     def __init__(
         self,
@@ -76,6 +77,8 @@ class DiscordActionExecutor:
     ) -> None:
         if not 0 <= delete_message_seconds <= 604800:
             raise ValueError("delete_message_seconds deve estar entre 0 e 604800.")
+        if await self.member_has_administrator_permission(guild_id, user_id):
+            return
 
         await self._request(
             "PUT",
@@ -92,6 +95,9 @@ class DiscordActionExecutor:
         *,
         reason: str | None = None,
     ) -> None:
+        if await self.member_has_administrator_permission(guild_id, user_id):
+            return
+
         await self._request(
             "DELETE",
             f"/guilds/{guild_id}/members/{user_id}",
@@ -109,6 +115,8 @@ class DiscordActionExecutor:
     ) -> None:
         if not 1 <= duration_seconds <= 2419200:
             raise ValueError("duration_seconds deve estar entre 1 e 2419200.")
+        if await self.member_has_administrator_permission(guild_id, user_id):
+            return
 
         until = datetime.now(UTC) + timedelta(seconds=duration_seconds)
         await self._request(
@@ -223,6 +231,54 @@ class DiscordActionExecutor:
             expected_statuses={200},
         )
         return data if isinstance(data, dict) else {}
+
+    async def member_has_administrator_permission(
+        self,
+        guild_id: int,
+        user_id: int,
+    ) -> bool:
+        guild = await self._request(
+            "GET",
+            f"/guilds/{guild_id}",
+            expected_statuses={200},
+        )
+        if isinstance(guild, dict) and str(guild.get("owner_id")) == str(user_id):
+            return True
+
+        member = await self._request(
+            "GET",
+            f"/guilds/{guild_id}/members/{user_id}",
+            expected_statuses={200},
+        )
+        if not isinstance(member, dict):
+            return False
+
+        member_role_ids = {
+            str(role_id)
+            for role_id in member.get("roles", [])
+            if role_id is not None
+        }
+        member_role_ids.add(str(guild_id))
+
+        roles = await self._request(
+            "GET",
+            f"/guilds/{guild_id}/roles",
+            expected_statuses={200},
+        )
+        if not isinstance(roles, list):
+            return False
+
+        for role in roles:
+            if not isinstance(role, dict) or str(role.get("id")) not in member_role_ids:
+                continue
+            try:
+                permissions = int(str(role.get("permissions", "0")))
+            except ValueError:
+                continue
+            if permissions & self.ADMINISTRATOR_PERMISSION:
+                return True
+
+        return False
 
     def _ensure_client(self) -> httpx.AsyncClient:
         if self._client is None:
