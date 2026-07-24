@@ -101,16 +101,16 @@ class AIUsageAdminGroup(BaseAdminGroup):
                 scope_label=scope_label,
             )
         except LangSmithUsageLimitError as exc:
-            await interaction.followup.send(str(exc), ephemeral=ephemeral)
+            await self._safe_followup_send(interaction, str(exc), ephemeral=ephemeral)
             return
         except LangSmithUsageError as exc:
-            await interaction.followup.send(
+            await self._safe_followup_send(interaction, 
                 str(exc),
                 ephemeral=True,
             )
             return
 
-        await interaction.followup.send(embed=build_report_embed(report), ephemeral=ephemeral)
+        await self._safe_followup_send(interaction, embed=build_report_embed(report), ephemeral=ephemeral)
 
     @app_commands.command(
         name="details_channel",

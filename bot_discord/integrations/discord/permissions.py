@@ -2,6 +2,12 @@ from __future__ import annotations
 
 import discord
 
+from domain.action_specs import (
+    ACTION_SPECS,
+    operation_label_for_action,
+    required_permissions_for_action as domain_required_permissions_for_action,
+)
+
 
 class DiscordPermissionError(RuntimeError):
     def __init__(
@@ -58,34 +64,20 @@ LOG_CHANNEL_PERMISSIONS: tuple[str, ...] = (
     "embed_links",
 )
 
-MESSAGE_DELETE_CHANNEL_PERMISSIONS: tuple[str, ...] = (
-    "view_channel",
-    "read_message_history",
-    "manage_messages",
-)
-
-CHANNEL_NOTIFICATION_PERMISSIONS: tuple[str, ...] = (
-    "view_channel",
-    "send_messages",
-)
-
 MODERATION_ACTION_GUILD_PERMISSIONS: dict[str, tuple[str, ...]] = {
-    "ban": ("ban_members",),
-    "kick": ("kick_members",),
-    "mute": ("moderate_members",),
-    "add_role": ("manage_roles",),
-    "remove_role": ("manage_roles",),
+    action_type: spec.guild_permissions
+    for action_type, spec in ACTION_SPECS.items()
+    if spec.guild_permissions
 }
 
 ACTION_OPERATION_LABELS: dict[str, str] = {
-    "ban": "executar a acao ban",
-    "kick": "executar a acao kick",
-    "mute": "executar a acao mute",
-    "add_role": "executar a acao add_role",
-    "remove_role": "executar a acao remove_role",
-    "delete_violation_messages": "apagar mensagens da violacao",
-    "notification_channel": "enviar notificacao no canal",
+    action_type: spec.operation_label
+    for action_type, spec in ACTION_SPECS.items()
 }
+ACTION_OPERATION_LABELS["notification_channel"] = operation_label_for_action(
+    "notification",
+    delivery="channel",
+)
 
 
 def _permission_label(permission: str) -> str:
@@ -211,7 +203,7 @@ def ensure_moderation_action_baseline(
     action_type: str,
     role: discord.Role | None = None,
 ) -> None:
-    operation = ACTION_OPERATION_LABELS.get(action_type, f"executar {action_type}")
+    operation = operation_label_for_action(action_type)
     missing = missing_guild_permissions(
         guild,
         MODERATION_ACTION_GUILD_PERMISSIONS.get(action_type, ()),
@@ -238,8 +230,4 @@ def missing_watched_channel_permissions(
 
 
 def required_permissions_for_action(action_type: str, *, delivery: str = "channel") -> tuple[str, ...]:
-    if action_type == "delete_violation_messages":
-        return MESSAGE_DELETE_CHANNEL_PERMISSIONS
-    if action_type == "notification" and delivery == "channel":
-        return CHANNEL_NOTIFICATION_PERMISSIONS
-    return MODERATION_ACTION_GUILD_PERMISSIONS.get(action_type, ())
+    return domain_required_permissions_for_action(action_type, delivery=delivery)

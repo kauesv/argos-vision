@@ -34,7 +34,7 @@ def main() -> None:
         connection=connection,
         serializer=JSONSerializer,
     )
-    worker.work()
+    worker.work(with_scheduler=settings.rq_worker_with_scheduler)
 
 
 if __name__ == "__main__":

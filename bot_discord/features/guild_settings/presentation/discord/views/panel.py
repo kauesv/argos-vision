@@ -8,6 +8,7 @@ from bot_discord.features.ai_analysis.presentation.discord.views.settings import
 from bot_discord.features.guild_settings.application.services import GuildSettingsService
 from bot_discord.integrations.discord.ui.interaction import (
     safe_defer,
+    safe_followup_send_message,
     safe_refresh_view,
     safe_send_message,
 )
@@ -128,10 +129,14 @@ class GuildSettingsView(discord.ui.View):
         await view.send(interaction)
 
     async def send(self, interaction: discord.Interaction) -> None:
-        message = await interaction.followup.send(
+        message = await safe_followup_send_message(
+            self._interaction_scope,
+            interaction,
             embed=await self._build_embed(),
             view=self,
             ephemeral=True,
             wait=True,
         )
+        if message is None:
+            return
         self.message = message

@@ -6,6 +6,10 @@ from bot_discord.features.guild_settings.presentation.discord.views.panel import
     GuildSettingsView,
 )
 from bot_discord.features.guild_settings.application.services import GuildSettingsService
+from bot_discord.integrations.discord.ui.interaction import safe_defer, safe_send_message
+
+
+GUILD_SETTINGS_SCOPE = "guild_settings"
 
 
 def build_settings_command(
@@ -25,13 +29,16 @@ def build_settings_command(
             or permissions is None
             or not permissions.administrator
         ):
-            await interaction.response.send_message(
+            await safe_send_message(
+                GUILD_SETTINGS_SCOPE,
+                interaction,
                 "Administrator permission required.",
                 ephemeral=True,
             )
             return
 
-        await interaction.response.defer(ephemeral=True)
+        if not await safe_defer(GUILD_SETTINGS_SCOPE, interaction, ephemeral=True):
+            return
         await service.ensure_discord_guild(interaction.guild)
 
         view = GuildSettingsView(

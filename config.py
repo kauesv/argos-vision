@@ -20,6 +20,15 @@ class Settings(BaseSettings):
     )
 
     redis_url: str = Field(default="redis://redis:6379/0", alias="REDIS_URL")
+    redis_socket_timeout: float = Field(default=10.0, alias="REDIS_SOCKET_TIMEOUT")
+    redis_socket_connect_timeout: float = Field(
+        default=10.0,
+        alias="REDIS_SOCKET_CONNECT_TIMEOUT",
+    )
+    redis_health_check_interval: int = Field(
+        default=30,
+        alias="REDIS_HEALTH_CHECK_INTERVAL",
+    )
     rq_job_timeout: int = Field(default=300, alias="RQ_JOB_TIMEOUT")
     rq_result_ttl: int = Field(default=172800, alias="RQ_RESULT_TTL")
     rq_failure_ttl: int = Field(default=1209600, alias="RQ_FAILURE_TTL")
@@ -29,6 +38,7 @@ class Settings(BaseSettings):
         alias="RQ_RETRY_INTERVAL_SECONDS",
     )
     rq_job_ttl: int | None = Field(default=1800, alias="RQ_JOB_TTL")
+    rq_worker_with_scheduler: bool = Field(default=True, alias="RQ_WORKER_WITH_SCHEDULER")
 
     api_key_encryption_key: str | None = Field(default=None, alias="API_KEY_ENCRYPTION_KEY")
 

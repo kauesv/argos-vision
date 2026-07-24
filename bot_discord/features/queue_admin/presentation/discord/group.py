@@ -51,7 +51,7 @@ class QueueAdminGroup(BaseAdminGroup):
         if not await self._defer_ephemeral(interaction):
             return
         if interaction.guild is None:
-            await interaction.followup.send(
+            await self._safe_followup_send(interaction, 
                 "Este comando precisa ser executado dentro de um servidor.",
                 ephemeral=True,
             )
@@ -86,7 +86,7 @@ class QueueAdminGroup(BaseAdminGroup):
             )
             resolved_queue_name = self.service.ensure_queue(queue_name.value)
         except ValueError as exc:
-            await interaction.followup.send(str(exc), ephemeral=True)
+            await self._safe_followup_send(interaction, str(exc), ephemeral=True)
             return
 
         lines: list[str] = []
@@ -104,7 +104,7 @@ class QueueAdminGroup(BaseAdminGroup):
             # )
 
         if not lines:
-            await interaction.followup.send(
+            await self._safe_followup_send(interaction, 
                 f"Nenhum batch reprocessavel encontrado para a fila `{resolved_queue_name}` neste servidor.",
                 ephemeral=True,
             )
@@ -143,11 +143,11 @@ class QueueAdminGroup(BaseAdminGroup):
             )
             resolved_queue_name = self.service.ensure_queue(queue_name.value)
         except ValueError as exc:
-            await interaction.followup.send(str(exc), ephemeral=True)
+            await self._safe_followup_send(interaction, str(exc), ephemeral=True)
             return
 
         if details is None:
-            await interaction.followup.send(
+            await self._safe_followup_send(interaction, 
                 f"Batch `{batch_id}` nao encontrado neste servidor.",
                 ephemeral=True,
             )
@@ -211,7 +211,7 @@ class QueueAdminGroup(BaseAdminGroup):
                 inline=False,
             )
 
-        await interaction.followup.send(embed=embed, ephemeral=True)
+        await self._safe_followup_send(interaction, embed=embed, ephemeral=True)
 
     @app_commands.command(
         name="reprocess",
@@ -230,7 +230,7 @@ class QueueAdminGroup(BaseAdminGroup):
         try:
             resolved_queue_name = self.service.ensure_queue(queue_name.value)
         except ValueError as exc:
-            await interaction.followup.send(str(exc), ephemeral=True)
+            await self._safe_followup_send(interaction, str(exc), ephemeral=True)
             return
 
         try:
@@ -240,20 +240,20 @@ class QueueAdminGroup(BaseAdminGroup):
                 batch_id=batch_id,
             )
         except Exception as exc:
-            await interaction.followup.send(
+            await self._safe_followup_send(interaction, 
                 f"Falha ao reenfileirar batch `{batch_id}` na fila `{resolved_queue_name}`: {exc}",
                 ephemeral=True,
             )
             return
 
         if result is None:
-            await interaction.followup.send(
+            await self._safe_followup_send(interaction, 
                 "O batch nao existe, nao possui rq_job_id ou o payload original nao esta mais disponivel no Redis/RQ.",
                 ephemeral=True,
             )
             return
 
-        await interaction.followup.send(
+        await self._safe_followup_send(interaction, 
             (
                 f"Batch `{batch_id}` reenfileirado na fila `{resolved_queue_name}` "
                 f"como batch `{result.new_batch.id}` e job `{result.new_job.id}`."
@@ -282,23 +282,23 @@ class QueueAdminGroup(BaseAdminGroup):
                 batch_id=batch_id,
             )
         except ValueError as exc:
-            await interaction.followup.send(str(exc), ephemeral=True)
+            await self._safe_followup_send(interaction, str(exc), ephemeral=True)
             return
         except Exception as exc:
-            await interaction.followup.send(
+            await self._safe_followup_send(interaction, 
                 f"Falha ao remover batch `{batch_id}` ou job relacionado: {exc}",
                 ephemeral=True,
             )
             return
 
         if result is None:
-            await interaction.followup.send(
+            await self._safe_followup_send(interaction, 
                 f"Batch `{batch_id}` nao encontrado neste servidor.",
                 ephemeral=True,
             )
             return
 
-        await interaction.followup.send(
+        await self._safe_followup_send(interaction, 
             (
                 f"Batch `{result.batch.id}` removido do PostgreSQL para a fila `{result.queue_name}`. "
                 f"job_found={result.deletion.job_found} job_deleted={result.deletion.job_deleted} "

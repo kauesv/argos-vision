@@ -126,11 +126,11 @@ class AiAnalysisAdminGroup(BaseAdminGroup):
                 rule_ids=parsed_rule_ids,
             )
         except (DiscordPermissionError, LookupError, ValueError) as exc:
-            await interaction.followup.send(str(exc), ephemeral=True)
+            await self._safe_followup_send(interaction, str(exc), ephemeral=True)
             return
 
         formatted_rule_ids = ", ".join(f"`{rule_id}`" for rule_id in parsed_rule_ids)
-        await interaction.followup.send(
+        await self._safe_followup_send(interaction, 
             (
                 f"AI analysis enabled for {channel.mention} every {config.collection_minutes} minute(s) "
                 f"with rule(s) {formatted_rule_ids}. "
@@ -162,7 +162,7 @@ class AiAnalysisAdminGroup(BaseAdminGroup):
             ensure_ai_analysis_guild_baseline(interaction.guild)
             ensure_channel_can_be_monitored(channel)
         except DiscordPermissionError as exc:
-            await interaction.followup.send(str(exc), ephemeral=True)
+            await self._safe_followup_send(interaction, str(exc), ephemeral=True)
             return
 
         config = await self.service.set_channel_interval(
@@ -171,7 +171,7 @@ class AiAnalysisAdminGroup(BaseAdminGroup):
             collection_minutes=minutes,
         )
 
-        await interaction.followup.send(
+        await self._safe_followup_send(interaction, 
             f"Intervalo de coleta para {channel.mention} atualizado para "
             f"{config.collection_minutes} minuto(s). A verificacao global roda a cada 1 minuto.",
             ephemeral=True,
@@ -191,10 +191,10 @@ class AiAnalysisAdminGroup(BaseAdminGroup):
         await self._ensure_guild(interaction)
         guard = await self.service.remove_channel_config_checked(interaction.guild_id, channel.id)
         if not guard.allowed:
-            await interaction.followup.send(guard.message, ephemeral=True)
+            await self._safe_followup_send(interaction, guard.message, ephemeral=True)
             return
 
-        await interaction.followup.send(
+        await self._safe_followup_send(interaction, 
             f"AI analysis disabled for {channel.mention}.",
             ephemeral=True,
         )
@@ -214,7 +214,7 @@ class AiAnalysisAdminGroup(BaseAdminGroup):
 
         links = await self.service.list_channel_rule_configs(interaction.guild_id, channel.id)
         if not links:
-            await interaction.followup.send(
+            await self._safe_followup_send(interaction, 
                 f"{channel.mention} nao possui regras vinculadas ou nao esta monitorado.",
                 ephemeral=True,
             )
@@ -267,10 +267,10 @@ class AiAnalysisAdminGroup(BaseAdminGroup):
                 rule_id=rule_id,
             )
         except (DiscordPermissionError, LookupError, ValueError) as exc:
-            await interaction.followup.send(str(exc), ephemeral=True)
+            await self._safe_followup_send(interaction, str(exc), ephemeral=True)
             return
 
-        await interaction.followup.send(
+        await self._safe_followup_send(interaction, 
             f"Regra `{rule_id}` vinculada a {channel.mention}.",
             ephemeral=True,
         )
@@ -305,7 +305,7 @@ class AiAnalysisAdminGroup(BaseAdminGroup):
                 f"Regra `{rule_id}` removida de {channel.mention}. "
                 "O canal ficou sem regras e foi removido do monitoramento."
             )
-        await interaction.followup.send(message, ephemeral=True)
+        await self._safe_followup_send(interaction, message, ephemeral=True)
 
     @app_commands.command(
         name="log_channel_add",
@@ -326,7 +326,7 @@ class AiAnalysisAdminGroup(BaseAdminGroup):
             ensure_ai_analysis_guild_baseline(interaction.guild)
             ensure_channel_can_receive_logs(channel)
         except DiscordPermissionError as exc:
-            await interaction.followup.send(str(exc), ephemeral=True)
+            await self._safe_followup_send(interaction, str(exc), ephemeral=True)
             return
 
         config = await self.service.upsert_log_channel_config(
@@ -335,7 +335,7 @@ class AiAnalysisAdminGroup(BaseAdminGroup):
             log_type=log_type.value,
         )
 
-        await interaction.followup.send(
+        await self._safe_followup_send(interaction, 
             f"Canal de log {channel.mention} configurado para eventos `{config.log_type}`.",
             ephemeral=True,
         )
@@ -351,7 +351,7 @@ class AiAnalysisAdminGroup(BaseAdminGroup):
 
         configs = await self.service.list_log_channel_configs(interaction.guild_id)
         if not configs:
-            await interaction.followup.send(
+            await self._safe_followup_send(interaction, 
                 "Nenhum canal de log de analise de IA esta configurado neste servidor.",
                 ephemeral=True,
             )
@@ -404,7 +404,7 @@ class AiAnalysisAdminGroup(BaseAdminGroup):
                     f"{channel.mention} nao esta configurado como canal de log para `{log_type.value}`. "
                     f"Canais atuais: {configured_channels}."
                 )
-            await interaction.followup.send(message, ephemeral=True)
+            await self._safe_followup_send(interaction, message, ephemeral=True)
             return
 
         await self.service.remove_log_channel_config(
@@ -413,7 +413,7 @@ class AiAnalysisAdminGroup(BaseAdminGroup):
             config.log_type,
         )
 
-        await interaction.followup.send(
+        await self._safe_followup_send(interaction, 
             f"Canal de log {channel.mention} removido da configuracao de analise de IA para `{config.log_type}`.",
             ephemeral=True,
         )
@@ -446,10 +446,10 @@ class AiAnalysisAdminGroup(BaseAdminGroup):
                 is_enabled=True,
             )
         except ValueError as exc:
-            await interaction.followup.send(str(exc), ephemeral=True)
+            await self._safe_followup_send(interaction, str(exc), ephemeral=True)
             return
 
-        await interaction.followup.send(
+        await self._safe_followup_send(interaction, 
             (
                 f"Modelo `{config.organization}/{config.model}` configurado e marcado como ativo. "
                 f"{await self._build_setup_progress_message(interaction.guild_id)}"
@@ -468,7 +468,7 @@ class AiAnalysisAdminGroup(BaseAdminGroup):
 
         model_configs = await self.service.list_model_configs(interaction.guild_id)
         if not model_configs:
-            await interaction.followup.send(
+            await self._safe_followup_send(interaction, 
                 "Nenhum modelo de IA esta configurado neste servidor.",
                 ephemeral=True,
             )
@@ -521,7 +521,7 @@ class AiAnalysisAdminGroup(BaseAdminGroup):
                     f"O modelo `{model_id}` nao esta configurado neste servidor. "
                     f"Modelos atuais: {configured_models}."
                 )
-            await interaction.followup.send(message, ephemeral=True)
+            await self._safe_followup_send(interaction, message, ephemeral=True)
             return
 
         guard, updated = await self.service.set_model_enabled_checked(
@@ -530,7 +530,7 @@ class AiAnalysisAdminGroup(BaseAdminGroup):
             is_enabled=is_enabled,
         )
         if not guard.allowed:
-            await interaction.followup.send(guard.message, ephemeral=True)
+            await self._safe_followup_send(interaction, guard.message, ephemeral=True)
             return
         if updated is None:
             raise LookupError(
@@ -538,7 +538,7 @@ class AiAnalysisAdminGroup(BaseAdminGroup):
             )
 
         status = "ativa" if updated.is_enabled else "inativa"
-        await interaction.followup.send(
+        await self._safe_followup_send(interaction, 
             f"Modelo `{updated.id}` (`{updated.organization}` / `{updated.model}`) agora esta {status}.",
             ephemeral=True,
         )
@@ -569,7 +569,7 @@ class AiAnalysisAdminGroup(BaseAdminGroup):
             severity=severity.value,
         )
 
-        await interaction.followup.send(
+        await self._safe_followup_send(interaction, 
             (
                 f"Rule `{rule.rule_type}` saved with severity `{rule.severity}`. "
                 f"{await self._build_setup_progress_message(interaction.guild_id)}"
@@ -588,7 +588,7 @@ class AiAnalysisAdminGroup(BaseAdminGroup):
 
         rules = await self.service.list_rules(interaction.guild_id)
         if not rules:
-            await interaction.followup.send(
+            await self._safe_followup_send(interaction, 
                 "Nenhuma regra de analise por IA esta configurada neste servidor.",
                 ephemeral=True,
             )
@@ -637,15 +637,15 @@ class AiAnalysisAdminGroup(BaseAdminGroup):
                     f"A regra `{rule_id}` nao esta configurada neste servidor. "
                     f"Regras atuais: {configured_rules}."
                 )
-            await interaction.followup.send(message, ephemeral=True)
+            await self._safe_followup_send(interaction, message, ephemeral=True)
             return
 
         guard = await self.service.remove_rule_checked(interaction.guild_id, rule_id)
         if not guard.allowed:
-            await interaction.followup.send(guard.message, ephemeral=True)
+            await self._safe_followup_send(interaction, guard.message, ephemeral=True)
             return
 
-        await interaction.followup.send(
+        await self._safe_followup_send(interaction, 
             f"Regra `{rule.id}` removida: `{rule.rule_type}`.",
             ephemeral=True,
         )
@@ -687,10 +687,10 @@ class AiAnalysisAdminGroup(BaseAdminGroup):
                 message_template=message_template,
             )
         except (DiscordPermissionError, ValueError) as exc:
-            await interaction.followup.send(str(exc), ephemeral=True)
+            await self._safe_followup_send(interaction, str(exc), ephemeral=True)
             return
 
-        await interaction.followup.send(
+        await self._safe_followup_send(interaction, 
             f"Acao `{action.id}` criada: `{action.name}` (`{action.action_type}`).",
             ephemeral=True,
         )
@@ -706,7 +706,7 @@ class AiAnalysisAdminGroup(BaseAdminGroup):
 
         actions = await self.service.list_actions(interaction.guild_id)
         if not actions:
-            await interaction.followup.send(
+            await self._safe_followup_send(interaction, 
                 "Nenhuma acao de analise por IA esta configurada neste servidor.",
                 ephemeral=True,
             )
@@ -744,7 +744,7 @@ class AiAnalysisAdminGroup(BaseAdminGroup):
 
         action = await self.service.get_action(action_id)
         if action is None or action.guild_id != interaction.guild_id:
-            await interaction.followup.send(
+            await self._safe_followup_send(interaction, 
                 f"A acao `{action_id}` nao esta configurada neste servidor.",
                 ephemeral=True,
             )
@@ -753,9 +753,9 @@ class AiAnalysisAdminGroup(BaseAdminGroup):
         try:
             await self.service.remove_action(action_id)
         except ValueError as exc:
-            await interaction.followup.send(str(exc), ephemeral=True)
+            await self._safe_followup_send(interaction, str(exc), ephemeral=True)
             return
-        await interaction.followup.send(
+        await self._safe_followup_send(interaction, 
             f"Acao `{action.id}` removida: `{action.name}`.",
             ephemeral=True,
         )
@@ -783,10 +783,10 @@ class AiAnalysisAdminGroup(BaseAdminGroup):
                 execution_order=execution_order,
             )
         except (LookupError, ValueError) as exc:
-            await interaction.followup.send(str(exc), ephemeral=True)
+            await self._safe_followup_send(interaction, str(exc), ephemeral=True)
             return
 
-        await interaction.followup.send(
+        await self._safe_followup_send(interaction, 
             (
                 f"Vinculo `{link.id}` criado: regra `{link.rule_id}` -> "
                 f"acao `{link.action_id}` na ordem `{link.execution_order}`."
@@ -809,7 +809,7 @@ class AiAnalysisAdminGroup(BaseAdminGroup):
 
         rule_actions = await self.service.list_rule_actions(interaction.guild_id, rule_id)
         if not rule_actions:
-            await interaction.followup.send(
+            await self._safe_followup_send(interaction, 
                 "Nenhum vinculo entre regra e acao esta configurado neste servidor.",
                 ephemeral=True,
             )
@@ -849,9 +849,9 @@ class AiAnalysisAdminGroup(BaseAdminGroup):
         try:
             await self.service.unlink_rule_action(interaction.guild_id, rule_action_id)
         except (LookupError, ValueError) as exc:
-            await interaction.followup.send(str(exc), ephemeral=True)
+            await self._safe_followup_send(interaction, str(exc), ephemeral=True)
             return
-        await interaction.followup.send(
+        await self._safe_followup_send(interaction, 
             f"Vinculo regra-acao `{rule_action_id}` removido.",
             ephemeral=True,
         )

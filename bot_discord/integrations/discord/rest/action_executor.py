@@ -7,6 +7,13 @@ from urllib.parse import quote
 
 import httpx
 
+from domain.action_specs import (
+    BAN_DELETE_MESSAGE_SECONDS_MAX,
+    BAN_DELETE_MESSAGE_SECONDS_MIN,
+    MUTE_DURATION_SECONDS_MAX,
+    MUTE_DURATION_SECONDS_MIN,
+)
+
 
 class DiscordActionError(RuntimeError):
     """Base error for Discord action execution failures."""
@@ -82,8 +89,11 @@ class DiscordActionExecutor:
         delete_message_seconds: int = 0,
         reason: str | None = None,
     ) -> None:
-        if not 0 <= delete_message_seconds <= 604800:
-            raise ValueError("delete_message_seconds deve estar entre 0 e 604800.")
+        if not BAN_DELETE_MESSAGE_SECONDS_MIN <= delete_message_seconds <= BAN_DELETE_MESSAGE_SECONDS_MAX:
+            raise ValueError(
+                "delete_message_seconds deve estar entre "
+                f"{BAN_DELETE_MESSAGE_SECONDS_MIN} e {BAN_DELETE_MESSAGE_SECONDS_MAX}."
+            )
         if await self.member_has_administrator_permission(guild_id, user_id):
             return
 
@@ -120,8 +130,11 @@ class DiscordActionExecutor:
         duration_seconds: int,
         reason: str | None = None,
     ) -> None:
-        if not 1 <= duration_seconds <= 2419200:
-            raise ValueError("duration_seconds deve estar entre 1 e 2419200.")
+        if not MUTE_DURATION_SECONDS_MIN <= duration_seconds <= MUTE_DURATION_SECONDS_MAX:
+            raise ValueError(
+                "duration_seconds deve estar entre "
+                f"{MUTE_DURATION_SECONDS_MIN} e {MUTE_DURATION_SECONDS_MAX}."
+            )
         if await self.member_has_administrator_permission(guild_id, user_id):
             return
 

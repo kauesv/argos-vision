@@ -1,5 +1,3 @@
-from string import Formatter
-
 import discord
 
 from bot_discord.features.ai_analysis.application.dto import AIAnalysisSettingsSnapshot
@@ -11,6 +9,7 @@ from bot_discord.features.ai_analysis.application.services import (
 from bot_discord.integrations.discord.ui.interaction import (
     safe_defer,
     safe_followup_send,
+    safe_followup_send_message,
     safe_refresh_view,
     safe_send_message,
 )
@@ -19,16 +18,40 @@ from bot_discord.integrations.discord.permissions import (
     ensure_ai_analysis_guild_baseline,
     ensure_channel_can_be_monitored,
     ensure_channel_can_receive_logs,
-    ensure_moderation_action_baseline,
 )
 from bot_discord.integrations.discord.choices import (
     ACTION_CHOICES,
     AI_PROVIDER_CHOICES,
     LOG_TYPE_CHOICES,
-    NOTIFICATION_DELIVERY_CHOICES,
     RULE_TYPE_CHOICES,
     SEVERITY_CHOICES,
 )
+from bot_discord.features.ai_analysis.presentation.discord.views.action_modals import (
+    ACTION_CONFIG_MODAL_BY_TYPE,
+)
+from bot_discord.features.ai_analysis.presentation.discord.views.notification_templates import (
+    NOTIFICATION_TEMPLATE_TAGS,
+)
+from bot_discord.features.ai_analysis.presentation.discord.views.settings_rendering import (
+    build_action_lines as _build_action_lines,
+    build_action_options as _build_action_options,
+    build_embed_field_value as _build_embed_field_value,
+    build_log_lines as _build_log_lines,
+    build_log_options as _build_log_options,
+    build_missing_required_setup_steps as _build_missing_required_setup_steps,
+    build_model_lines as _build_model_lines,
+    build_model_options as _build_model_options,
+    build_provider_lines as _build_provider_lines,
+    build_provider_options as _build_provider_options,
+    build_rule_action_lines as _build_rule_action_lines,
+    build_rule_action_options as _build_rule_action_options,
+    build_rule_lines as _build_rule_lines,
+    build_rule_options as _build_rule_options,
+    build_rule_summary as _build_rule_summary,
+    page_items as _page_items,
+    truncate_component_text as _truncate_component_text,
+)
+from domain.action_specs import DEFAULT_NOTIFICATION_TEMPLATE
 from domain.models import (
     AIAnalysisActionConfig,
     AIAnalysisChannelConfig,
@@ -41,54 +64,6 @@ from domain.models import (
 
 
 AI_ANALYSIS_SETTINGS_SCOPE = "ai_analysis.settings"
-NOTIFICATION_TEMPLATE_TAGS: tuple[str, ...] = (
-    "guild_id",
-    "guild_name",
-    "user_id",
-    "user_name",
-    "user_mention",
-    "channel_id",
-    "channel_mention",
-    "message_id",
-    "message_content",
-    "message_ids",
-    "violation_messages_count",
-    "rule_id",
-    "rule_type",
-    "rule_description",
-    "severity",
-    "rationale",
-    "reason",
-)
-
-
-class ModerationActionError(RuntimeError):
-    pass
-
-
-def format_notification_template_tags() -> str:
-    tags = ", ".join(f"`{{{tag}}}`" for tag in NOTIFICATION_TEMPLATE_TAGS)
-    return f"Tags disponiveis para notification: {tags}."
-
-
-def validate_notification_template(template: str) -> None:
-    try:
-        invalid_tags: set[str] = set()
-        for _, field_name, format_spec, conversion in Formatter().parse(template):
-            if not field_name:
-                continue
-            if field_name not in NOTIFICATION_TEMPLATE_TAGS:
-                invalid_tags.add(field_name)
-            if format_spec or conversion:
-                raise ModerationActionError(
-                    "Template de notification aceita apenas tags simples como `{user_mention}`."
-                )
-    except ValueError as exc:
-        raise ModerationActionError("Template de notification invalido.") from exc
-
-    if invalid_tags:
-        tags = ", ".join(f"`{{{tag}}}`" for tag in sorted(invalid_tags))
-        raise ModerationActionError(f"Template usa tag desconhecida: {tags}.")
 
 
 class ManagedView(discord.ui.View):
@@ -196,7 +171,7 @@ class ProviderCreateModal(discord.ui.Modal, title="Cadastrar provider de IA"):
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
         if interaction.user.id != self.author_id:
-            await interaction.response.send_message(
+            await safe_send_message(AI_ANALYSIS_SETTINGS_SCOPE, interaction, 
                 "Apenas quem executou o comando pode usar este modal.",
                 ephemeral=True,
             )
@@ -261,7 +236,7 @@ class ProviderConfigModal(discord.ui.Modal, title="Atualizar provider de IA"):
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
         if interaction.user.id != self.author_id:
-            await interaction.response.send_message(
+            await safe_send_message(AI_ANALYSIS_SETTINGS_SCOPE, interaction, 
                 "Apenas quem executou o comando pode usar este modal.",
                 ephemeral=True,
             )
@@ -340,7 +315,7 @@ class ModelCreateModal(discord.ui.Modal, title="Cadastrar modelo de IA"):
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
         if interaction.user.id != self.author_id:
-            await interaction.response.send_message(
+            await safe_send_message(AI_ANALYSIS_SETTINGS_SCOPE, interaction, 
                 "Apenas quem executou o comando pode usar este modal.",
                 ephemeral=True,
             )
@@ -410,7 +385,7 @@ class ModelConfigModal(discord.ui.Modal, title="Atualizar modelo de IA"):
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
         if interaction.user.id != self.author_id:
-            await interaction.response.send_message(
+            await safe_send_message(AI_ANALYSIS_SETTINGS_SCOPE, interaction, 
                 "Apenas quem executou o comando pode usar este modal.",
                 ephemeral=True,
             )
@@ -447,344 +422,7 @@ class ModelConfigModal(discord.ui.Modal, title="Atualizar modelo de IA"):
         )
 
 
-class BaseActionConfigModal(discord.ui.Modal):
-    def __init__(
-        self,
-        *,
-        title: str,
-        action_type: str,
-        guild_id: int,
-        service: AIAnalysisConfigurationService,
-        settings_view: "AIAnalysisSettingsView",
-        author_id: int,
-        action_id: int | None = None,
-        existing_action: AIAnalysisActionConfig | None = None,
-        panel_view: ManagedView | None = None,
-    ) -> None:
-        super().__init__(title=title)
-        self.action_id = action_id
-        self.action_type = action_type
-        self.guild_id = guild_id
-        self.service = service
-        self.settings_view = settings_view
-        self.author_id = author_id
-        self.panel_view = panel_view
-        self.name = discord.ui.TextInput(
-            label="Nome da acao",
-            min_length=1,
-            max_length=80,
-            placeholder="Ex.: Mute 1h" if action_type == "mute" else "Ex.: Acao de moderacao",
-            default=existing_action.name if existing_action is not None else None,
-        )
-        self.add_item(self.name)
-
-    async def _save_action(
-        self,
-        interaction: discord.Interaction,
-        *,
-        delete_message_seconds: int | None = None,
-        duration_seconds: int | None = None,
-        role_id: int | None = None,
-        message_template: str | None = None,
-        notification_delivery: str = "channel",
-    ) -> None:
-        if interaction.user.id != self.author_id:
-            await interaction.response.send_message(
-                "Apenas quem executou o comando pode usar este modal.",
-                ephemeral=True,
-            )
-            return
-
-        if not await safe_defer(AI_ANALYSIS_SETTINGS_SCOPE, interaction, ephemeral=True, thinking=True):
-            return
-
-        try:
-            ensure_ai_analysis_guild_baseline(interaction.guild)
-            if self.action_type in {"ban", "kick", "mute", "add_role", "remove_role"}:
-                guild = interaction.guild
-                role = guild.get_role(role_id) if guild is not None and role_id is not None else None
-                ensure_moderation_action_baseline(
-                    guild=guild,
-                    action_type=self.action_type,
-                    role=role,
-                )
-            action = await self.service.upsert_action(
-                guild_id=self.guild_id,
-                name=str(self.name),
-                action_type=self.action_type,
-                delete_message_seconds=delete_message_seconds,
-                duration_seconds=duration_seconds,
-                role_id=role_id,
-                message_template=message_template,
-                notification_delivery=notification_delivery,
-                action_id=self.action_id,
-            )
-        except (DiscordPermissionError, ValueError) as exc:
-            error_message = str(exc)
-            if self.action_type == "notification":
-                error_message = f"{error_message}\n{format_notification_template_tags()}"
-            await safe_followup_send(
-                AI_ANALYSIS_SETTINGS_SCOPE,
-                interaction,
-                error_message,
-                ephemeral=True,
-            )
-            return
-
-        await self.settings_view.refresh_message()
-        if self.panel_view is not None:
-            await self.panel_view._refresh_message()
-        message = f"Acao `{action.name}` salva como `{action.action_type}`."
-        if action.action_type == "notification":
-            message = f"{message}\n{format_notification_template_tags()}"
-        await safe_followup_send(
-            AI_ANALYSIS_SETTINGS_SCOPE,
-            interaction,
-            message,
-            ephemeral=True,
-        )
-
-
-class BanActionConfigModal(BaseActionConfigModal):
-    def __init__(self, **kwargs) -> None:
-        existing_action = kwargs.get("existing_action")
-        super().__init__(
-            title="Configurar acao ban",
-            action_type="ban",
-            **kwargs,
-        )
-        self.delete_message_seconds = discord.ui.TextInput(
-            label="Segundos de mensagens para apagar",
-            required=False,
-            min_length=1,
-            max_length=6,
-            placeholder="0 a 604800. Padrao: 86400",
-            default=(
-                str(existing_action.delete_message_seconds)
-                if existing_action is not None and existing_action.delete_message_seconds is not None
-                else None
-            ),
-        )
-        self.add_item(self.delete_message_seconds)
-
-    async def on_submit(self, interaction: discord.Interaction) -> None:
-        try:
-            delete_message_seconds = (
-                int(str(self.delete_message_seconds))
-                if str(self.delete_message_seconds).strip()
-                else None
-            )
-        except ValueError:
-            await interaction.response.send_message(
-                "Informe um numero valido de segundos para apagar mensagens.",
-                ephemeral=True,
-            )
-            return
-        await self._save_action(
-            interaction,
-            delete_message_seconds=delete_message_seconds,
-        )
-
-
-class KickActionConfigModal(BaseActionConfigModal):
-    def __init__(self, **kwargs) -> None:
-        super().__init__(
-            title="Configurar acao kick",
-            action_type="kick",
-            **kwargs,
-        )
-
-    async def on_submit(self, interaction: discord.Interaction) -> None:
-        await self._save_action(interaction)
-
-
-class MuteActionConfigModal(BaseActionConfigModal):
-    def __init__(self, **kwargs) -> None:
-        existing_action = kwargs.get("existing_action")
-        super().__init__(
-            title="Configurar acao mute",
-            action_type="mute",
-            **kwargs,
-        )
-        self.duration_seconds = discord.ui.TextInput(
-            label="Duracao do mute em segundos",
-            required=False,
-            min_length=1,
-            max_length=7,
-            placeholder="1 a 2419200. Padrao: 3600",
-            default=(
-                str(existing_action.duration_seconds)
-                if existing_action is not None and existing_action.duration_seconds is not None
-                else None
-            ),
-        )
-        self.add_item(self.duration_seconds)
-
-    async def on_submit(self, interaction: discord.Interaction) -> None:
-        try:
-            duration_seconds = (
-                int(str(self.duration_seconds))
-                if str(self.duration_seconds).strip()
-                else None
-            )
-        except ValueError:
-            await interaction.response.send_message(
-                "Informe um numero valido de segundos para o mute.",
-                ephemeral=True,
-            )
-            return
-        await self._save_action(
-            interaction,
-            duration_seconds=duration_seconds,
-        )
-
-
-class AddRoleActionConfigModal(BaseActionConfigModal):
-    def __init__(self, **kwargs) -> None:
-        existing_action = kwargs.get("existing_action")
-        super().__init__(
-            title="Configurar acao add_role",
-            action_type="add_role",
-            **kwargs,
-        )
-        self.role_id = discord.ui.TextInput(
-            label="ID do cargo a adicionar",
-            min_length=1,
-            max_length=30,
-            placeholder="Ex.: 123456789012345678",
-            default=(
-                str(existing_action.role_id)
-                if existing_action is not None and existing_action.role_id is not None
-                else None
-            ),
-        )
-        self.add_item(self.role_id)
-
-    async def on_submit(self, interaction: discord.Interaction) -> None:
-        try:
-            role_id = int(str(self.role_id).strip())
-        except ValueError:
-            await interaction.response.send_message(
-                "Informe um ID de cargo valido.",
-                ephemeral=True,
-            )
-            return
-        await self._save_action(interaction, role_id=role_id)
-
-
-class RemoveRoleActionConfigModal(BaseActionConfigModal):
-    def __init__(self, **kwargs) -> None:
-        existing_action = kwargs.get("existing_action")
-        super().__init__(
-            title="Configurar acao remove_role",
-            action_type="remove_role",
-            **kwargs,
-        )
-        self.role_id = discord.ui.TextInput(
-            label="ID do cargo a remover",
-            min_length=1,
-            max_length=30,
-            placeholder="Ex.: 123456789012345678",
-            default=(
-                str(existing_action.role_id)
-                if existing_action is not None and existing_action.role_id is not None
-                else None
-            ),
-        )
-        self.add_item(self.role_id)
-
-    async def on_submit(self, interaction: discord.Interaction) -> None:
-        try:
-            role_id = int(str(self.role_id).strip())
-        except ValueError:
-            await interaction.response.send_message(
-                "Informe um ID de cargo valido.",
-                ephemeral=True,
-            )
-            return
-        await self._save_action(interaction, role_id=role_id)
-
-
-class DeleteViolationMessagesActionConfigModal(BaseActionConfigModal):
-    def __init__(self, **kwargs) -> None:
-        super().__init__(
-            title="Configurar acao delete_violation_messages",
-            action_type="delete_violation_messages",
-            **kwargs,
-        )
-
-    async def on_submit(self, interaction: discord.Interaction) -> None:
-        await self._save_action(interaction)
-
-
-class NotificationActionConfigModal(BaseActionConfigModal):
-    def __init__(self, **kwargs) -> None:
-        existing_action = kwargs.get("existing_action")
-        super().__init__(
-            title="Configurar acao notification",
-            action_type="notification",
-            **kwargs,
-        )
-        selected_delivery = (
-            existing_action.notification_delivery
-            if existing_action is not None
-            else "channel"
-        )
-        self.notification_delivery = discord.ui.Label(
-            text="Destino da notificacao",
-            component=discord.ui.Select(
-                placeholder="Selecione onde enviar",
-                options=[
-                    discord.SelectOption(
-                        label=choice.name,
-                        value=choice.value,
-                        default=choice.value == selected_delivery,
-                    )
-                    for choice in NOTIFICATION_DELIVERY_CHOICES
-                ],
-                min_values=1,
-                max_values=1,
-            ),
-        )
-        self.message_template = discord.ui.TextInput(
-            label="Mensagem da notificacao",
-            min_length=1,
-            max_length=1000,
-            style=discord.TextStyle.paragraph,
-            placeholder="Ex.: {user_mention}, sua mensagem violou: {rule_description}",
-            default=existing_action.message_template if existing_action is not None else None,
-        )
-        self.add_item(self.notification_delivery)
-        self.add_item(self.message_template)
-
-    async def on_submit(self, interaction: discord.Interaction) -> None:
-        message_template = str(self.message_template).strip()
-        try:
-            validate_notification_template(message_template)
-        except ModerationActionError as exc:
-            await interaction.response.send_message(
-                f"{exc}\n{format_notification_template_tags()}",
-                ephemeral=True,
-            )
-            return
-        await self._save_action(
-            interaction,
-            message_template=message_template,
-            notification_delivery=self.notification_delivery.component.values[0],
-        )
-
-
-ACTION_CONFIG_MODAL_BY_TYPE = {
-    "ban": BanActionConfigModal,
-    "kick": KickActionConfigModal,
-    "mute": MuteActionConfigModal,
-    "add_role": AddRoleActionConfigModal,
-    "remove_role": RemoveRoleActionConfigModal,
-    "delete_violation_messages": DeleteViolationMessagesActionConfigModal,
-    "notification": NotificationActionConfigModal,
-}
-
-
+        self.message = message
 class RuleConfigModal(discord.ui.Modal, title="Configurar regra de analise"):
     def __init__(
         self,
@@ -874,7 +512,7 @@ class RuleConfigModal(discord.ui.Modal, title="Configurar regra de analise"):
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
         if interaction.user.id != self.author_id:
-            await interaction.response.send_message(
+            await safe_send_message(AI_ANALYSIS_SETTINGS_SCOPE, interaction, 
                 "Apenas quem executou o comando pode usar este modal.",
                 ephemeral=True,
             )
@@ -1113,7 +751,7 @@ class ChannelEditorChannelSelect(discord.ui.ChannelSelect["ChannelEditorView"]):
         channel = self.values[0]
         existing = await self.view.service.get_channel_config(self.view.guild_id, channel.id)
         if existing is not None and self.view.original_channel_id is None:
-            await interaction.response.send_message(
+            await safe_send_message(AI_ANALYSIS_SETTINGS_SCOPE, interaction, 
                 "Este canal ja esta monitorado. Use a opcao Atualizar para editar intervalo e regras.",
                 ephemeral=True,
             )
@@ -1170,7 +808,7 @@ class ChannelIntervalModal(discord.ui.Modal, title="Editar intervalo do canal"):
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
         if interaction.user.id != self.view.author_id:
-            await interaction.response.send_message(
+            await safe_send_message(AI_ANALYSIS_SETTINGS_SCOPE, interaction, 
                 "Apenas quem executou o comando pode usar este modal.",
                 ephemeral=True,
             )
@@ -1179,14 +817,14 @@ class ChannelIntervalModal(discord.ui.Modal, title="Editar intervalo do canal"):
         try:
             minutes = int(str(self.minutes))
         except ValueError:
-            await interaction.response.send_message(
+            await safe_send_message(AI_ANALYSIS_SETTINGS_SCOPE, interaction, 
                 "Informe um numero inteiro entre 2 e 120.",
                 ephemeral=True,
             )
             return
 
         if not MIN_CHANNEL_COLLECTION_MINUTES <= minutes <= MAX_CHANNEL_COLLECTION_MINUTES:
-            await interaction.response.send_message(
+            await safe_send_message(AI_ANALYSIS_SETTINGS_SCOPE, interaction, 
                 "O intervalo deve estar entre 2 e 120 minutos. "
                 "A verificacao global roda a cada 1 minuto.",
                 ephemeral=True,
@@ -1412,13 +1050,13 @@ class ChannelEditorView(ManagedView):
         button: discord.ui.Button,
     ) -> None:
         if self.selected_channel_id is None:
-            await interaction.response.send_message(
+            await safe_send_message(AI_ANALYSIS_SETTINGS_SCOPE, interaction, 
                 "Selecione um canal antes de salvar.",
                 ephemeral=True,
             )
             return
         if not self.selected_rule_ids:
-            await interaction.response.send_message(
+            await safe_send_message(AI_ANALYSIS_SETTINGS_SCOPE, interaction, 
                 "Selecione ao menos uma regra antes de salvar.",
                 ephemeral=True,
             )
@@ -1427,7 +1065,7 @@ class ChannelEditorView(ManagedView):
         if self.original_channel_id is None:
             existing = await self.service.get_channel_config(self.guild_id, self.selected_channel_id)
             if existing is not None:
-                await interaction.response.send_message(
+                await safe_send_message(AI_ANALYSIS_SETTINGS_SCOPE, interaction, 
                     "Este canal ja esta monitorado. Use a opcao Atualizar para editar intervalo e regras.",
                     ephemeral=True,
                 )
@@ -1545,7 +1183,7 @@ class ChannelManagementView(ManagedView):
     ) -> None:
         rules = await self.service.list_rules(self.guild_id)
         if not rules:
-            await interaction.response.send_message(
+            await safe_send_message(AI_ANALYSIS_SETTINGS_SCOPE, interaction, 
                 "Crie ao menos uma regra antes de cadastrar um canal monitorado.",
                 ephemeral=True,
             )
@@ -1708,7 +1346,7 @@ class ChannelUpdateView(ChannelActionView):
         button: discord.ui.Button,
     ) -> None:
         if self.selected_existing_channel_id is None:
-            await interaction.response.send_message(
+            await safe_send_message(AI_ANALYSIS_SETTINGS_SCOPE, interaction, 
                 "Selecione um canal monitorado antes de editar o intervalo.",
                 ephemeral=True,
             )
@@ -1719,7 +1357,7 @@ class ChannelUpdateView(ChannelActionView):
             self.selected_existing_channel_id,
         )
         if existing is None:
-            await interaction.response.send_message(
+            await safe_send_message(AI_ANALYSIS_SETTINGS_SCOPE, interaction, 
                 "O canal selecionado nao esta mais monitorado.",
                 ephemeral=True,
             )
@@ -1727,7 +1365,7 @@ class ChannelUpdateView(ChannelActionView):
 
         rules = await self.service.list_rules(self.guild_id)
         if not rules:
-            await interaction.response.send_message(
+            await safe_send_message(AI_ANALYSIS_SETTINGS_SCOPE, interaction, 
                 "Crie ao menos uma regra antes de atualizar um canal monitorado.",
                 ephemeral=True,
             )
@@ -1772,7 +1410,7 @@ class ChannelRemoveView(ChannelActionView):
         button: discord.ui.Button,
     ) -> None:
         if self.selected_existing_channel_id is None:
-            await interaction.response.send_message(
+            await safe_send_message(AI_ANALYSIS_SETTINGS_SCOPE, interaction, 
                 "Selecione um canal monitorado antes de remover.",
                 ephemeral=True,
             )
@@ -1797,185 +1435,6 @@ class ChannelRemoveView(ChannelActionView):
             "Canal removido do monitoramento.",
             ephemeral=True,
         )
-
-
-def _truncate_component_text(value: str, limit: int = 100) -> str:
-    if len(value) <= limit:
-        return value
-    return value[: limit - 3] + "..."
-
-
-def _build_embed_field_value(
-    lines: list[str],
-    *,
-    empty_message: str,
-    limit: int = 1024,
-) -> str:
-    if not lines:
-        return empty_message
-
-    visible: list[str] = []
-    remaining = len(lines)
-    for line in lines:
-        suffix = f"\n... e mais {remaining - 1} item(ns)" if remaining > 1 else ""
-        candidate = "\n".join([*visible, line])
-        if len(candidate + suffix) > limit:
-            break
-        visible.append(line)
-        remaining -= 1
-
-    if visible:
-        value = "\n".join(visible)
-        if remaining > 0:
-            value += f"\n... e mais {remaining} item(ns)"
-        return value
-
-    first = lines[0]
-    suffix = f"\n... e mais {len(lines) - 1} item(ns)" if len(lines) > 1 else ""
-    return first[: limit - len(suffix) - 3] + "..." + suffix
-
-
-def _build_missing_required_setup_steps(status) -> list[str]:
-    return status.missing_required_setup_steps
-
-
-def _build_log_lines(configs: list[AIAnalysisLogChannelConfig]) -> list[str]:
-    return [f"<#{config.channel_id}> | tipo `{config.log_type}`" for config in configs]
-
-
-def _build_log_options(configs: list[AIAnalysisLogChannelConfig]) -> list[discord.SelectOption]:
-    return [
-        discord.SelectOption(
-            label=_truncate_component_text(f"#{config.channel_id} | {config.log_type}"),
-            value=f"{config.channel_id}:{config.log_type}",
-            description=f"Canal {config.channel_id}",
-        )
-        for config in configs[:25]
-    ]
-
-
-def _build_provider_lines(configs: list[AIAnalysisProviderConfig]) -> list[str]:
-    return [
-        f"`{config.id}` {config.organization}"
-        for config in configs
-    ]
-
-
-def _build_provider_options(configs: list[AIAnalysisProviderConfig]) -> list[discord.SelectOption]:
-    return [
-        discord.SelectOption(
-            label=_truncate_component_text(config.organization),
-            value=str(config.id),
-            description=f"Provider {config.id}",
-        )
-        for config in configs[:25]
-        if config.id is not None
-    ]
-
-
-def _build_model_lines(configs: list[AIAnalysisModelConfig]) -> list[str]:
-    return [
-        f"`{config.id}` {config.organization}/{config.model} {'[ativa]' if config.is_enabled else '[inativa]'}"
-        for config in configs
-    ]
-
-
-def _build_model_options(configs: list[AIAnalysisModelConfig]) -> list[discord.SelectOption]:
-    return [
-        discord.SelectOption(
-            label=_truncate_component_text(f"{config.organization} | {config.model}"),
-            value=str(config.id),
-            description="Ativa" if config.is_enabled else "Inativa",
-        )
-        for config in configs[:25]
-        if config.id is not None
-    ]
-
-
-def _build_action_lines(actions: list[AIAnalysisActionConfig]) -> list[str]:
-    return [
-        f"`{action.id}` {action.name}/{action.action_type} - {'ativa' if action.is_enabled else 'inativa'}"
-        for action in actions
-    ]
-
-
-def _build_action_options(actions: list[AIAnalysisActionConfig]) -> list[discord.SelectOption]:
-    return [
-        discord.SelectOption(
-            label=_truncate_component_text(f"{action.name} | {action.action_type}"),
-            value=str(action.id),
-            description=f"Acao {action.id}",
-        )
-        for action in actions[:25]
-        if action.id is not None
-    ]
-
-
-def _build_rule_action_lines(rule_actions: list[AIAnalysisRuleAction]) -> list[str]:
-    return [
-        (
-            f"`{item.rule_action.id}` regra `{item.rule_action.rule_id}` -> "
-            f"acao `{item.action.id}` {item.action.name}/{item.action.action_type} "
-            f"(ordem {item.rule_action.execution_order})"
-        )
-        for item in rule_actions
-    ]
-
-
-def _build_rule_action_options(rule_actions: list[AIAnalysisRuleAction]) -> list[discord.SelectOption]:
-    return [
-        discord.SelectOption(
-            label=_truncate_component_text(
-                f"{item.rule_action.rule_id} -> {item.action.name} | ordem {item.rule_action.execution_order}"
-            ),
-            value=str(item.rule_action.id),
-            description=f"Vinculo {item.rule_action.id}",
-        )
-        for item in rule_actions[:25]
-        if item.rule_action.id is not None
-    ]
-
-
-def _build_rule_lines(rules: list[AIAnalysisRuleConfig]) -> list[str]:
-    return [
-        f"`{rule.id}` {rule.rule_type}/{rule.severity} - {rule.violation_description}"
-        for rule in rules
-    ]
-
-
-def _build_rule_options(rules: list[AIAnalysisRuleConfig]) -> list[discord.SelectOption]:
-    return [
-        discord.SelectOption(
-            label=_truncate_component_text(f"{rule.rule_type} | {rule.severity}"),
-            value=str(rule.id),
-            description=f"Regra {rule.id}",
-        )
-        for rule in rules[:25]
-        if rule.id is not None
-    ]
-
-
-def _page_items(items: list, page: int, page_size: int = 25) -> list:
-    start = page * page_size
-    return items[start : start + page_size]
-
-
-def _build_rule_summary(
-    rules: list[AIAnalysisRuleConfig],
-    page: int,
-) -> tuple[str, str, int, int]:
-    pages_count = max(1, (len(rules) + 24) // 25)
-    page = min(page, pages_count - 1)
-    lines = _build_rule_lines(_page_items(rules, page))
-    name = "Regras atuais"
-    if pages_count > 1:
-        name = f"Regras atuais (pagina {page + 1}/{pages_count})"
-    return (
-        name,
-        _build_embed_field_value(lines, empty_message="Nenhuma regra configurada."),
-        page,
-        pages_count,
-    )
 
 
 class SectionSubView(ManagedView):
@@ -2126,7 +1585,7 @@ class LogAddView(LogSubView):
         button: discord.ui.Button,
     ) -> None:
         if self.selected_channel_id is None or self.selected_log_type is None:
-            await interaction.response.send_message(
+            await safe_send_message(AI_ANALYSIS_SETTINGS_SCOPE, interaction, 
                 "Selecione um canal e um tipo de log antes de adicionar.",
                 ephemeral=True,
             )
@@ -2143,7 +1602,7 @@ class LogAddView(LogSubView):
                 log_type=self.selected_log_type,
             )
         except DiscordPermissionError as exc:
-            await interaction.response.send_message(str(exc), ephemeral=True)
+            await safe_send_message(AI_ANALYSIS_SETTINGS_SCOPE, interaction, str(exc), ephemeral=True)
             return
         await self.settings_view.refresh_message()
         if not await safe_refresh_view(
@@ -2221,7 +1680,7 @@ class LogRemoveView(LogSubView):
         button: discord.ui.Button,
     ) -> None:
         if self.selected_existing_channel_id is None or self.selected_existing_log_type is None:
-            await interaction.response.send_message(
+            await safe_send_message(AI_ANALYSIS_SETTINGS_SCOPE, interaction, 
                 "Selecione uma configuracao de log existente antes de remover.",
                 ephemeral=True,
             )
@@ -2447,7 +1906,7 @@ class ModelCreateView(ProviderModelSubView):
     ) -> None:
         providers = await self.service.list_provider_configs(self.guild_id)
         if not providers:
-            await interaction.response.send_message(
+            await safe_send_message(AI_ANALYSIS_SETTINGS_SCOPE, interaction, 
                 "Cadastre um provider antes de cadastrar modelos.",
                 ephemeral=True,
             )
@@ -2532,7 +1991,7 @@ class ProviderUpdateView(ProviderActionView):
     ) -> None:
         existing = await self._selected_provider()
         if existing is None:
-            await interaction.response.send_message(
+            await safe_send_message(AI_ANALYSIS_SETTINGS_SCOPE, interaction, 
                 "Selecione um provider existente antes de editar.",
                 ephemeral=True,
             )
@@ -2628,7 +2087,7 @@ class ModelUpdateView(ModelActionView):
     ) -> None:
         existing = await self._selected_model()
         if existing is None:
-            await interaction.response.send_message(
+            await safe_send_message(AI_ANALYSIS_SETTINGS_SCOPE, interaction, 
                 "Selecione um modelo existente antes de editar.",
                 ephemeral=True,
             )
@@ -2655,7 +2114,7 @@ class ModelUpdateView(ModelActionView):
     ) -> None:
         existing = await self._selected_model()
         if existing is None:
-            await interaction.response.send_message(
+            await safe_send_message(AI_ANALYSIS_SETTINGS_SCOPE, interaction, 
                 "Selecione um modelo existente antes de alterar o status.",
                 ephemeral=True,
             )
@@ -2667,10 +2126,10 @@ class ModelUpdateView(ModelActionView):
             is_enabled=not existing.is_enabled,
         )
         if not guard.allowed:
-            await interaction.response.send_message(guard.message, ephemeral=True)
+            await safe_send_message(AI_ANALYSIS_SETTINGS_SCOPE, interaction, guard.message, ephemeral=True)
             return
         if updated is None:
-            await interaction.response.send_message(
+            await safe_send_message(AI_ANALYSIS_SETTINGS_SCOPE, interaction, 
                 "Nao foi possivel atualizar o modelo selecionado.",
                 ephemeral=True,
             )
@@ -2864,7 +2323,7 @@ class ActionTypeSelectionView(ActionSubView):
         if self.selected_action_type == "notification":
             embed.add_field(
                 name="Exemplo de template",
-                value="`{user_mention}, sua mensagem violou: {rule_description}`",
+                value=f"`{DEFAULT_NOTIFICATION_TEMPLATE}`",
                 inline=False,
             )
             embed.add_field(
@@ -2881,7 +2340,7 @@ class ActionTypeSelectionView(ActionSubView):
         button: discord.ui.Button,
     ) -> None:
         if self.selected_action_type is None:
-            await interaction.response.send_message(
+            await safe_send_message(AI_ANALYSIS_SETTINGS_SCOPE, interaction, 
                 "Selecione o tipo da acao antes de continuar.",
                 ephemeral=True,
             )
@@ -3025,7 +2484,7 @@ class ActionUpdateView(ActionActionView):
     ) -> None:
         existing = await self._selected_action()
         if existing is None:
-            await interaction.response.send_message(
+            await safe_send_message(AI_ANALYSIS_SETTINGS_SCOPE, interaction, 
                 "Selecione uma acao existente antes de atualizar.",
                 ephemeral=True,
             )
@@ -3064,7 +2523,7 @@ class ActionRemoveView(ActionActionView):
     ) -> None:
         existing = await self._selected_action()
         if existing is None:
-            await interaction.response.send_message(
+            await safe_send_message(AI_ANALYSIS_SETTINGS_SCOPE, interaction, 
                 "Selecione uma acao existente antes de remover.",
                 ephemeral=True,
             )
@@ -3072,7 +2531,7 @@ class ActionRemoveView(ActionActionView):
         try:
             await self.service.remove_action(existing.id or 0)
         except ValueError as exc:
-            await interaction.response.send_message(str(exc), ephemeral=True)
+            await safe_send_message(AI_ANALYSIS_SETTINGS_SCOPE, interaction, str(exc), ephemeral=True)
             return
         self.selected_action_id = None
         await self.settings_view.refresh_message()
@@ -3316,7 +2775,7 @@ class RuleCreateView(RuleSubView):
     ) -> None:
         actions = await self.service.list_actions(self.guild_id)
         if not actions:
-            await interaction.response.send_message(
+            await safe_send_message(AI_ANALYSIS_SETTINGS_SCOPE, interaction, 
                 "Crie ao menos uma acao antes de criar uma regra.",
                 ephemeral=True,
             )
@@ -3486,7 +2945,7 @@ class RuleUpdateView(RuleActionView):
     async def select_rule(self, interaction: discord.Interaction, rule_id: int) -> None:
         rule = await self.service.get_rule(rule_id)
         if rule is None or rule.guild_id != self.guild_id:
-            await interaction.response.send_message(
+            await safe_send_message(AI_ANALYSIS_SETTINGS_SCOPE, interaction, 
                 "A regra selecionada nao esta mais configurada neste servidor.",
                 ephemeral=True,
             )
@@ -3515,14 +2974,14 @@ class RuleUpdateView(RuleActionView):
     ) -> None:
         existing = await self._selected_rule()
         if existing is None:
-            await interaction.response.send_message(
+            await safe_send_message(AI_ANALYSIS_SETTINGS_SCOPE, interaction, 
                 "Selecione uma regra existente antes de atualizar.",
                 ephemeral=True,
             )
             return
         actions = await self.service.list_actions(self.guild_id)
         if not actions:
-            await interaction.response.send_message(
+            await safe_send_message(AI_ANALYSIS_SETTINGS_SCOPE, interaction, 
                 "Crie ao menos uma acao antes de atualizar uma regra.",
                 ephemeral=True,
             )
@@ -3565,7 +3024,7 @@ class RuleRemoveView(RuleActionView):
         button: discord.ui.Button,
     ) -> None:
         if self.selected_rule_id is None:
-            await interaction.response.send_message(
+            await safe_send_message(AI_ANALYSIS_SETTINGS_SCOPE, interaction, 
                 "Selecione uma regra existente antes de remover.",
                 ephemeral=True,
             )
@@ -3573,7 +3032,7 @@ class RuleRemoveView(RuleActionView):
 
         guard = await self.service.remove_rule_checked(self.guild_id, self.selected_rule_id)
         if not guard.allowed:
-            await interaction.response.send_message(guard.message, ephemeral=True)
+            await safe_send_message(AI_ANALYSIS_SETTINGS_SCOPE, interaction, guard.message, ephemeral=True)
             return
 
         self.selected_rule_id = None
@@ -3655,7 +3114,7 @@ class RuleActionLinkRemoveView(RuleSubView):
         button: discord.ui.Button,
     ) -> None:
         if self.selected_rule_action_id is None:
-            await interaction.response.send_message(
+            await safe_send_message(AI_ANALYSIS_SETTINGS_SCOPE, interaction, 
                 "Selecione um vinculo antes de remover.",
                 ephemeral=True,
             )
@@ -3663,7 +3122,7 @@ class RuleActionLinkRemoveView(RuleSubView):
         try:
             await self.service.unlink_rule_action(self.guild_id, self.selected_rule_action_id)
         except (LookupError, ValueError) as exc:
-            await interaction.response.send_message(str(exc), ephemeral=True)
+            await safe_send_message(AI_ANALYSIS_SETTINGS_SCOPE, interaction, str(exc), ephemeral=True)
             return
 
         self.selected_rule_action_id = None
@@ -3816,7 +3275,7 @@ class AIAnalysisSettingsView(discord.ui.View):
     ) -> None:
         status = await self.service.get_setup_status(self.guild_id)
         if not status.guild_enabled:
-            await interaction.response.send_message(
+            await safe_send_message(AI_ANALYSIS_SETTINGS_SCOPE, interaction, 
                 "A guild esta inativa no sistema. O servico de analise por IA permanece desativado.",
                 ephemeral=True,
             )
@@ -3826,7 +3285,7 @@ class AIAnalysisSettingsView(discord.ui.View):
             and status.completed_required_steps < status.total_required_steps
         ):
             missing_steps = _build_missing_required_setup_steps(status)
-            await interaction.response.send_message(
+            await safe_send_message(AI_ANALYSIS_SETTINGS_SCOPE, interaction, 
                 (
                     "Conclua o checklist obrigatorio antes de ativar o servico de analise por IA.\n"
                     f"Pendencias: {'; '.join(missing_steps)}."
@@ -3841,7 +3300,7 @@ class AIAnalysisSettingsView(discord.ui.View):
                 is_enabled=not status.ai_analysis_enabled,
             )
         except ValueError as exc:
-            await interaction.response.send_message(str(exc), ephemeral=True)
+            await safe_send_message(AI_ANALYSIS_SETTINGS_SCOPE, interaction, str(exc), ephemeral=True)
             return
         action = "ativado" if updated.ai_analysis_enabled else "desativado"
         await safe_refresh_view(
@@ -3914,10 +3373,14 @@ class AIAnalysisSettingsView(discord.ui.View):
         await view._send_panel(interaction, embed=await view.build_embed())
 
     async def send(self, interaction: discord.Interaction) -> None:
-        message = await interaction.followup.send(
+        message = await safe_followup_send_message(
+            "ai_analysis.settings",
+            interaction,
             embed=await self._build_embed(),
             view=self,
             ephemeral=True,
             wait=True,
         )
+        if message is None:
+            return
         self.message = message

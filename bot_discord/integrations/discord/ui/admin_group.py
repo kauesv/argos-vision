@@ -4,6 +4,7 @@ from discord import app_commands
 from bot_discord.integrations.discord.ui.interaction import (
     log_interaction_failure,
     safe_defer,
+    safe_followup_send,
     safe_send_message,
 )
 
@@ -50,6 +51,19 @@ class BaseAdminGroup(app_commands.Group):
             interaction,
             content,
             ephemeral=ephemeral,
+        )
+
+    async def _safe_followup_send(
+        self,
+        interaction: discord.Interaction,
+        content: str | None = None,
+        **kwargs,
+    ) -> bool:
+        return await safe_followup_send(
+            self._log_scope,
+            interaction,
+            content,
+            **kwargs,
         )
 
     async def _safe_defer(

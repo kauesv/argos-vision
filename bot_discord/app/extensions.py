@@ -10,9 +10,6 @@ COMMAND_EXTENSIONS: tuple[str, ...] = (
 RUNTIME_EXTENSIONS: tuple[str, ...] = (
     "bot_discord.integrations.discord.events.client",
     "bot_discord.integrations.discord.events.guild",
-    "bot_discord.integrations.discord.events.member",
-    "bot_discord.integrations.discord.events.message",
-    "bot_discord.integrations.discord.events.reaction",
     "bot_discord.features.ai_analysis.presentation.discord.tasks.ai_analysis_collection",
 )
 

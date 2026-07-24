@@ -13,8 +13,9 @@ from bot_discord.features.ai_usage.application.services import (
 )
 from bot_discord.integrations.discord.ui.interaction import (
     safe_defer,
-    safe_refresh_view,
     safe_followup_send,
+    safe_followup_send_message,
+    safe_refresh_view,
     safe_send_message,
 )
 from utils.formatting import format_int_ptbr, format_money_usd
@@ -357,12 +358,16 @@ class AIUsageReportView(discord.ui.View):
         return embed
 
     async def send(self, interaction: discord.Interaction) -> None:
-        message = await interaction.followup.send(
+        message = await safe_followup_send_message(
+            self._interaction_scope,
+            interaction,
             embed=await self._build_embed(),
             view=self,
             ephemeral=True,
             wait=True,
         )
+        if message is None:
+            return
         self.message = message
 
     async def _send_report(

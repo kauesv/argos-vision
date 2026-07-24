@@ -1,6 +1,9 @@
 from dataclasses import dataclass
 
 
+AI_ANALYSIS_BATCH_HANDLER = "workers.ai_analysis_jobs.process_ai_analysis_batch"
+
+
 @dataclass(frozen=True)
 class QueueDefinition:
     display_name: str
@@ -12,7 +15,7 @@ QUEUE_DEFINITIONS: tuple[QueueDefinition, ...] = (
     QueueDefinition(
         display_name="AI Analysis Collection",
         queue_name="ai-analysis-collection",
-        handler="workers.ai_analysis_jobs.process_ai_analysis_batch",
+        handler=AI_ANALYSIS_BATCH_HANDLER,
     ),
 )
 

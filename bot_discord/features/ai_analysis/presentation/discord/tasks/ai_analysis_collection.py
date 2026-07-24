@@ -13,12 +13,14 @@ from bot_discord.integrations.discord.permissions import (
 )
 from bot_discord.features.ai_analysis.application.services import AIAnalysisSetupService
 from domain.models import AIAnalysisBatch, AIAnalysisChannelConfig
-from infrastructure.queue.registry import get_queue_definition_by_handler
+from infrastructure.queue.registry import (
+    AI_ANALYSIS_BATCH_HANDLER,
+    get_queue_definition_by_handler,
+)
 from infrastructure.queue.service import QueueService
 from repositories.ai_analysis.ai_analysis_repository import AiAnalysisRepository
 from services.ai_analysis_logging import AIAnalysisLogService, LogEmbedField
 
-WORKER_HANDLER = "workers.ai_analysis_jobs.process_ai_analysis_batch"
 TRANSIENT_DISCORD_HTTP_STATUSES = {500, 502, 503, 504, 522, 523, 524}
 
 
@@ -316,7 +318,7 @@ class AIAnalysisCollectionTask(commands.Cog):
                 continue
 
             payload = _build_batch_payload(config, messages)
-            queue_definition = get_queue_definition_by_handler(WORKER_HANDLER)
+            queue_definition = get_queue_definition_by_handler(AI_ANALYSIS_BATCH_HANDLER)
             batch = await self.repository.batches.create_batch(
                 AIAnalysisBatch(
                     guild_id=config.guild_id,

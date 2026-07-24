@@ -54,6 +54,19 @@ async def safe_followup_send(
         return False
 
 
+async def safe_followup_send_message(
+    scope: str,
+    interaction: discord.Interaction,
+    content: str | None = None,
+    **kwargs: Any,
+) -> discord.Message | None:
+    try:
+        return await interaction.followup.send(content, **kwargs)
+    except (discord.NotFound, discord.HTTPException) as exc:
+        log_interaction_failure(scope, interaction, action="followup_send", exc=exc)
+        return None
+
+
 async def safe_defer(
     scope: str,
     interaction: discord.Interaction,

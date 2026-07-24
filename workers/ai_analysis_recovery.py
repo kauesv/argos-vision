@@ -7,12 +7,14 @@ from database.connection import Database
 from domain.models import AIAnalysisBatch
 from bot_discord.integrations.discord.log_clients import RestDiscordLogClient
 from bot_discord.integrations.discord.rest.action_executor import DiscordActionExecutor
-from infrastructure.queue.registry import get_queue_definition_by_handler
+from infrastructure.queue.registry import (
+    AI_ANALYSIS_BATCH_HANDLER,
+    get_queue_definition_by_handler,
+)
 from infrastructure.queue.service import QueueService
 from repositories.ai_analysis.ai_analysis_repository import AiAnalysisRepository
 from services.ai_analysis_logging import AIAnalysisLogService, LogEmbedField
 
-WORKER_HANDLER = "workers.ai_analysis_jobs.process_ai_analysis_batch"
 INTERRUPTED_BATCH_MARGIN_SECONDS = 60
 INTERRUPTED_BATCH_SCAN_LIMIT = 50
 ACTIVE_RQ_STATUSES = {"queued", "deferred", "scheduled"}
@@ -23,7 +25,7 @@ async def recover_interrupted_ai_analysis_batches(
     settings: Settings,
     queue_service: QueueService,
 ) -> None:
-    queue_definition = get_queue_definition_by_handler(WORKER_HANDLER)
+    queue_definition = get_queue_definition_by_handler(AI_ANALYSIS_BATCH_HANDLER)
     job_timeout = queue_service.job_timeout_seconds
     cutoff = datetime.now(UTC) - timedelta(
         seconds=job_timeout + INTERRUPTED_BATCH_MARGIN_SECONDS
@@ -136,7 +138,7 @@ async def _retry_interrupted_batch(
     if source_batch.id is None:
         return
 
-    queue_definition = get_queue_definition_by_handler(WORKER_HANDLER)
+    queue_definition = get_queue_definition_by_handler(AI_ANALYSIS_BATCH_HANDLER)
     messages = payload.get("messages", [])
     message_count = len(messages) if isinstance(messages, list) else source_batch.message_count
     retry_batch = await repository.batches.create_batch(

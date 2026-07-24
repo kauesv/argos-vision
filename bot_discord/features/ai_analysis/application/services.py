@@ -6,6 +6,7 @@ from bot_discord.features.ai_analysis.application.dto import (
     AIAnalysisSetupStatus,
     SetupMutationGuard,
 )
+from domain.action_specs import normalize_action_config
 from domain.models import (
     AIAnalysisActionConfig,
     AIAnalysisChannelConfig,
@@ -642,62 +643,8 @@ class AIAnalysisConfigurationService:
         notification_delivery: str,
         is_enabled: bool,
     ) -> AIAnalysisActionConfig:
-        name = name.strip()
-        if not name:
-            raise ValueError("O nome da acao nao pode ser vazio.")
-
-        if action_type == "ban":
-            delete_message_seconds = 86400 if delete_message_seconds is None else delete_message_seconds
-            if not 0 <= delete_message_seconds <= 604800:
-                raise ValueError("delete_message_seconds deve estar entre 0 e 604800.")
-            duration_seconds = None
-            role_id = None
-            message_template = None
-            notification_delivery = "channel"
-        elif action_type == "kick":
-            delete_message_seconds = None
-            duration_seconds = None
-            role_id = None
-            message_template = None
-            notification_delivery = "channel"
-        elif action_type == "mute":
-            duration_seconds = 3600 if duration_seconds is None else duration_seconds
-            if not 1 <= duration_seconds <= 2419200:
-                raise ValueError("duration_seconds deve estar entre 1 e 2419200.")
-            delete_message_seconds = None
-            role_id = None
-            message_template = None
-            notification_delivery = "channel"
-        elif action_type in {"add_role", "remove_role"}:
-            if role_id is None:
-                raise ValueError(f"role_id e obrigatorio para a acao {action_type}.")
-            delete_message_seconds = None
-            duration_seconds = None
-            message_template = None
-            notification_delivery = "channel"
-        elif action_type == "delete_violation_messages":
-            delete_message_seconds = None
-            duration_seconds = None
-            role_id = None
-            message_template = None
-            notification_delivery = "channel"
-        elif action_type == "notification":
-            message_template = (
-                message_template
-                or "{user_mention}, sua mensagem violou a regra: {rule_description}"
-            ).strip()
-            if not message_template:
-                raise ValueError("message_template nao pode ser vazio para notification.")
-            if notification_delivery not in ("dm", "channel"):
-                raise ValueError("notification_delivery deve ser `dm` ou `channel`.")
-            delete_message_seconds = None
-            duration_seconds = None
-            role_id = None
-        else:
-            raise ValueError(f"Tipo de acao invalido: {action_type}.")
-
-        return AIAnalysisActionConfig(
-            id=action_id,
+        return normalize_action_config(
+            action_id=action_id,
             guild_id=guild_id,
             name=name,
             action_type=action_type,
