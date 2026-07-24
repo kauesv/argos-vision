@@ -172,7 +172,7 @@ class DiscordActionExecutor:
             expected_statuses={204},
         )
 
-    async def delete_message(
+    async def _delete_message(
         self,
         channel_id: int,
         message_id: int,
@@ -190,6 +190,39 @@ class DiscordActionExecutor:
             if exc.status_code == 404 and exc.code == 10008:
                 return
             raise
+
+    async def delete_messages(
+        self,
+        channel_id: int,
+        message_ids: list[int],
+        *,
+        reason: str | None = None,
+    ) -> None:
+        unique_message_ids = list(dict.fromkeys(message_ids))
+        if not unique_message_ids:
+            return
+
+        if len(unique_message_ids) == 1:
+            await self._delete_message(
+                channel_id,
+                unique_message_ids[0],
+                reason=reason,
+            )
+            return
+
+        for index in range(0, len(unique_message_ids), 100):
+            chunk = unique_message_ids[index : index + 100]
+            if len(chunk) == 1:
+                await self._delete_message(channel_id, chunk[0], reason=reason)
+                continue
+
+            await self._request(
+                "POST",
+                f"/channels/{channel_id}/messages/bulk-delete",
+                json={"messages": [str(message_id) for message_id in chunk]},
+                reason=reason,
+                expected_statuses={204},
+            )
 
     async def send_channel_message(
         self,

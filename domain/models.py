@@ -11,7 +11,7 @@ RuleActionTypeValue = Literal[
     "kick",
     "add_role",
     "remove_role",
-    "delete_message",
+    "delete_violation_messages",
     "notification",
     "mute",
 ]

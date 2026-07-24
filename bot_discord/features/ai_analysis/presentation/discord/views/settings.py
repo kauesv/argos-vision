@@ -44,6 +44,8 @@ NOTIFICATION_TEMPLATE_TAGS: tuple[str, ...] = (
     "channel_mention",
     "message_id",
     "message_content",
+    "message_ids",
+    "violation_messages_count",
     "rule_id",
     "rule_type",
     "rule_description",
@@ -687,11 +689,11 @@ class RemoveRoleActionConfigModal(BaseActionConfigModal):
         await self._save_action(interaction, role_id=role_id)
 
 
-class DeleteMessageActionConfigModal(BaseActionConfigModal):
+class DeleteViolationMessagesActionConfigModal(BaseActionConfigModal):
     def __init__(self, **kwargs) -> None:
         super().__init__(
-            title="Configurar acao delete_message",
-            action_type="delete_message",
+            title="Configurar acao delete_violation_messages",
+            action_type="delete_violation_messages",
             **kwargs,
         )
 
@@ -762,7 +764,7 @@ ACTION_CONFIG_MODAL_BY_TYPE = {
     "mute": MuteActionConfigModal,
     "add_role": AddRoleActionConfigModal,
     "remove_role": RemoveRoleActionConfigModal,
-    "delete_message": DeleteMessageActionConfigModal,
+    "delete_violation_messages": DeleteViolationMessagesActionConfigModal,
     "notification": NotificationActionConfigModal,
 }
 

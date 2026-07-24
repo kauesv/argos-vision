@@ -10,18 +10,29 @@ from domain.enums import AIProvider
 from domain.models import AIAnalysisModelConfig, AIAnalysisRuleWithActions
 
 
-class AIAnalysisViolation(BaseModel):
+class AIAnalysisViolationMessage(BaseModel):
     message_id: int = Field(
         description=(
-            "Exact ID of one representative Discord message that clearly violated "
-            "the configured rule for this user in this batch."
+            "Exact ID of a Discord message that clearly violated the configured "
+            "rule for this user in this batch."
         )
     )
     message_content: str = Field(
         description=(
-            "Exact content of the representative matched Discord message, copied "
+            "Exact content of the matched Discord message, copied "
             "without modification."
         )
+    )
+
+
+class AIAnalysisViolation(BaseModel):
+    messages: list[AIAnalysisViolationMessage] = Field(
+        min_length=1,
+        description=(
+            "All Discord messages from this user in the batch that clearly "
+            "violated this configured rule. Include every clear matching message "
+            "for the unique (user_id, rule_id) violation."
+        ),
     )
     user_id: int = Field(
         description="Exact author_id of the user who violated the configured rule."
@@ -41,9 +52,28 @@ class AIAnalysisViolation(BaseModel):
     rationale: str = Field(
         description=(
             "Short, objective explanation identifying the observable evidence "
-            "that makes the message violate the matched configured rule."
+            "that makes the included messages violate the matched configured rule."
         )
     )
+
+    @property
+    def message_id(self) -> int:
+        return self.messages[0].message_id
+
+    @property
+    def message_content(self) -> str:
+        return self.messages[0].message_content
+
+    @property
+    def message_ids(self) -> list[int]:
+        seen: set[int] = set()
+        ids: list[int] = []
+        for message in self.messages:
+            if message.message_id in seen:
+                continue
+            seen.add(message.message_id)
+            ids.append(message.message_id)
+        return ids
 
 
 class AIAnalysisSummary(BaseModel):
@@ -76,7 +106,8 @@ class AIAnalysisResult(BaseModel):
         description=(
             "All deduplicated violations found across every configured rule "
             "and every analyzed user. Include at most one violation for each "
-            "unique (user_id, rule_id) pair in the batch."
+            "unique (user_id, rule_id) pair in the batch, with all matching "
+            "messages included in that violation."
         ),
     )
 
@@ -188,9 +219,9 @@ and metadata. </rule>
 
 <violation_mapping>
 <rule>
-  Every violation must reference exactly one configured rule, one message,
-  and the author of that message. The message is the representative evidence
-  for the user's violation of that rule in this batch.
+  Every violation must reference exactly one configured rule and one author.
+  The messages list is the complete evidence set for the user's violation of
+  that rule in this batch.
 </rule>
 
 <rule>
@@ -211,8 +242,8 @@ and metadata. </rule>
 
 <rule>
   If the same user clearly violates the same rule in multiple messages in
-  the batch, collapse those matches into a single violation. Use the earliest
-  clear matching message as the representative message_id and message_content.
+  the batch, collapse those matches into a single violation, but include every
+  clear matching message in the messages list.
 </rule>
 
 <rule>
@@ -227,15 +258,16 @@ and metadata. </rule>
 
 <field_integrity>
 <rule>
-  Copy message_id from the representative matched message's id field.
+  For each item in messages, copy message_id from the matched message's id field.
 </rule>
 
 <rule>
-  Copy user_id from the matched message's author_id field.
+  Copy user_id from the matched messages' author_id field. Every message in
+  messages must have the same author_id as user_id.
 </rule>
 
 <rule>
-  Copy message_content from the representative matched message's content field
+  For each item in messages, copy message_content from the matched message's content field
   without paraphrasing, correcting, translating, or expanding it.
 </rule>
 
@@ -307,9 +339,9 @@ Do not return:
 <final_validation>
 Before returning the result, verify internally that:
 1. every violation matches a configured rule;
-2. every violation references an existing input message and author;
+2. every violation references existing input messages and one author;
 3. copied rule fields exactly match the configured rule;
-4. copied message fields exactly match the input message;
+4. copied message fields exactly match the input messages;
 5. every configured rule was evaluated against every message;
 6. no user_id and rule_id pair is duplicated;
 7. every clear user-rule violation for every configured rule was included;

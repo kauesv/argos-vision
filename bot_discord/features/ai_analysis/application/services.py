@@ -133,8 +133,8 @@ def _format_action_config(action: AIAnalysisActionConfig) -> str:
         return f"duracao={action.duration_seconds}s"
     if action.action_type in {"add_role", "remove_role"}:
         return f"cargo={action.role_id}"
-    if action.action_type == "delete_message":
-        return "mensagem violada"
+    if action.action_type == "delete_violation_messages":
+        return "mensagens violadas"
     if action.action_type == "notification":
         return "template configurado"
     return "sem parametros"
@@ -675,7 +675,7 @@ class AIAnalysisConfigurationService:
             duration_seconds = None
             message_template = None
             notification_delivery = "channel"
-        elif action_type == "delete_message":
+        elif action_type == "delete_violation_messages":
             delete_message_seconds = None
             duration_seconds = None
             role_id = None

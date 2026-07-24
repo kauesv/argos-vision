@@ -22,7 +22,7 @@ class RuleActionType(StrEnum):
     KICK = "kick"
     ADD_ROLE = "add_role"
     REMOVE_ROLE = "remove_role"
-    DELETE_MESSAGE = "delete_message"
+    DELETE_VIOLATION_MESSAGES = "delete_violation_messages"
     NOTIFICATION = "notification"
     MUTE = "mute"
 

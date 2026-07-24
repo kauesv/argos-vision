@@ -43,9 +43,13 @@ class ActionLogEntry:
     batch_id: int
     action: AIAnalysisActionConfig
     rule_id: int
-    message_id: int
+    message_ids: list[int]
     user_id: int
     error: Exception | None = None
+
+    @property
+    def message_id(self) -> int:
+        return self.message_ids[0] if self.message_ids else 0
 
 
 class DiscordLogClient(Protocol):
@@ -229,6 +233,7 @@ class AIAnalysisLogService:
         action: AIAnalysisActionConfig,
         rule_id: int,
         message_id: int,
+        message_ids: list[int] | None = None,
         user_id: int,
     ) -> None:
         await self._emit_append(
@@ -244,6 +249,7 @@ class AIAnalysisLogService:
                     action=action,
                     rule_id=rule_id,
                     message_id=message_id,
+                    message_ids=message_ids,
                     user_id=user_id,
                 ),
                 footer="Argos Vision AI Analysis",
@@ -260,6 +266,7 @@ class AIAnalysisLogService:
         action: AIAnalysisActionConfig,
         rule_id: int,
         message_id: int,
+        message_ids: list[int] | None = None,
         user_id: int,
         error: Exception,
         emit_action_log: bool = True,
@@ -275,6 +282,7 @@ class AIAnalysisLogService:
                     action=action,
                     rule_id=rule_id,
                     message_id=message_id,
+                    message_ids=message_ids,
                     user_id=user_id,
                 ),
                 _field("Erro", type(error).__name__),
@@ -563,14 +571,26 @@ class AIAnalysisLogService:
         action: AIAnalysisActionConfig,
         rule_id: int,
         message_id: int,
+        message_ids: list[int] | None,
         user_id: int,
     ) -> list[LogEmbedField]:
+        message_ids = message_ids or [message_id]
+        message_field_name = (
+            "Mensagens"
+            if action.action_type == "delete_violation_messages" and len(message_ids) > 1
+            else "Mensagem"
+        )
+        message_field_value = (
+            ", ".join(str(item) for item in message_ids)
+            if message_field_name == "Mensagens"
+            else str(message_id)
+        )
         fields = [
             _field("Batch", batch_id),
             _field("Canal", f"<#{channel_id}>"),
             _field("Usuario", f"<@{user_id}>"),
             _field("Regra", rule_id),
-            _field("Mensagem", message_id),
+            _field(message_field_name, message_field_value),
             _field("Action", action.id),
             _field("Tipo", action.action_type),
             _field("Nome", action.name),
@@ -590,7 +610,13 @@ class AIAnalysisLogService:
             action = entry.action
             status = "FALHA" if entry.error is not None else "OK"
             lines.append(f"{index}. {status} - `{action.action_type}` (Action `{action.id}`)")
-            lines.append(f"   Regra `{entry.rule_id}` | Mensagem `{entry.message_id}`")
+            if action.action_type == "delete_violation_messages" and len(entry.message_ids) > 1:
+                message_label = "Mensagens"
+                message_value = ", ".join(str(message_id) for message_id in entry.message_ids)
+            else:
+                message_label = "Mensagem"
+                message_value = str(entry.message_id)
+            lines.append(f"   Regra `{entry.rule_id}` | {message_label} `{message_value}`")
             details = []
             if action.name:
                 details.append(f"Nome: {action.name}")

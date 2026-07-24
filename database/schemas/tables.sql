@@ -98,7 +98,7 @@ CREATE TABLE IF NOT EXISTS ai_analysis_action_config (
     guild_id BIGINT NOT NULL,
     name TEXT NOT NULL CONSTRAINT ck_ai_analysis_action_config_name_not_empty CHECK (NULLIF(TRIM(name), '') IS NOT NULL),
     action_type TEXT NOT NULL CONSTRAINT ck_ai_analysis_action_config_action_type CHECK (
-        action_type IN ('ban', 'kick', 'add_role', 'remove_role', 'delete_message', 'notification', 'mute')
+        action_type IN ('ban', 'kick', 'add_role', 'remove_role', 'delete_violation_messages', 'notification', 'mute')
     ),
 
     is_enabled BOOLEAN NOT NULL DEFAULT TRUE,

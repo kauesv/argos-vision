@@ -49,6 +49,32 @@ def _build_messages_by_id(payload: dict[str, Any]) -> dict[int, dict[str, Any]]:
     return messages_by_id
 
 
+def _valid_violation_message_ids(
+    violation: AIAnalysisViolation,
+    messages_by_id: dict[int, dict[str, Any]],
+) -> list[int]:
+    message_ids: list[int] = []
+    seen: set[int] = set()
+    for message_id in violation.message_ids:
+        if message_id in seen:
+            continue
+        seen.add(message_id)
+
+        message = messages_by_id.get(message_id)
+        if message is None:
+            continue
+        if str(message.get("author_id")) != str(violation.user_id):
+            continue
+        message_ids.append(message_id)
+
+    if not message_ids:
+        raise ValueError(
+            "Violacao sem mensagens validas no payload para "
+            f"user={violation.user_id} rule={violation.rule_id}."
+        )
+    return message_ids
+
+
 def _build_action_reason(
     *,
     batch_id: int,
@@ -90,6 +116,8 @@ def _format_notification_message(
         "channel_mention": f"<#{channel_id}>",
         "message_id": violation.message_id,
         "message_content": violation.message_content,
+        "message_ids": ", ".join(str(message_id) for message_id in violation.message_ids),
+        "violation_messages_count": len(violation.message_ids),
         "rule_id": violation.rule_id,
         "rule_type": violation.rule_type,
         "rule_description": violation.violation_description,
@@ -112,6 +140,7 @@ async def _execute_action(
     action: AIAnalysisActionConfig,
     violation: AIAnalysisViolation,
     message: dict[str, Any] | None,
+    violation_message_ids: list[int] | None = None,
 ) -> None:
     reason = _build_action_reason(
         batch_id=batch_id,
@@ -157,10 +186,10 @@ async def _execute_action(
             action.role_id,
             reason=reason,
         )
-    elif action.action_type == "delete_message":
-        await executor.delete_message(
+    elif action.action_type == "delete_violation_messages":
+        await executor.delete_messages(
             channel_id,
-            violation.message_id,
+            violation_message_ids or violation.message_ids,
             reason=reason,
         )
     elif action.action_type == "notification":
@@ -237,7 +266,12 @@ async def _execute_violation_actions(
             f"user={violation.user_id} actions={len(actions)}"
         )
         for action in actions:
+            violation_message_ids = violation.message_ids
             try:
+                violation_message_ids = _valid_violation_message_ids(
+                    violation,
+                    messages_by_id,
+                )
                 await _execute_action(
                     executor=executor,
                     batch_id=batch_id,
@@ -246,6 +280,7 @@ async def _execute_violation_actions(
                     action=action,
                     violation=violation,
                     message=messages_by_id.get(violation.message_id),
+                    violation_message_ids=violation_message_ids,
                 )
             except (DiscordActionError, ValueError) as exc:
                 await log_service.action_failed(
@@ -255,6 +290,7 @@ async def _execute_violation_actions(
                     action=action,
                     rule_id=violation.rule_id,
                     message_id=violation.message_id,
+                    message_ids=violation_message_ids,
                     user_id=violation.user_id,
                     error=exc,
                     emit_action_log=False,
@@ -265,7 +301,7 @@ async def _execute_violation_actions(
                         batch_id=batch_id,
                         action=action,
                         rule_id=violation.rule_id,
-                        message_id=violation.message_id,
+                        message_ids=violation_message_ids,
                         user_id=violation.user_id,
                         error=exc,
                     )
@@ -286,7 +322,7 @@ async def _execute_violation_actions(
                         batch_id=batch_id,
                         action=action,
                         rule_id=violation.rule_id,
-                        message_id=violation.message_id,
+                        message_ids=violation_message_ids,
                         user_id=violation.user_id,
                     )
                 )
