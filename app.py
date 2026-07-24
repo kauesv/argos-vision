@@ -5,8 +5,7 @@ from bot_discord.app.bot import ArgosVisionBot
 from bot_discord.app.dependencies import BotDependencies
 from config import get_settings
 from database.connection import Database
-from infrastructure.queue.rq import build_queues
-from infrastructure.queue.service import QueuePolicy, QueueService
+from infrastructure.queue.factory import build_queue_service
 from repositories.ai_analysis.ai_analysis_repository import AiAnalysisRepository
 from services.langsmith_usage import LangSmithUsageService
 
@@ -23,18 +22,7 @@ async def main() -> None:
         ai_analysis_repository = AiAnalysisRepository.build(database)
 
         # Fila
-        queues = build_queues(settings)
-        queue_service = QueueService(
-            queues,
-            QueuePolicy(
-                result_ttl=settings.rq_result_ttl,
-                failure_ttl=settings.rq_failure_ttl,
-                retry_max=settings.rq_retry_max,
-                retry_interval_seconds=settings.rq_retry_interval_seconds,
-                job_timeout=settings.rq_job_timeout,
-                job_ttl=settings.rq_job_ttl,
-            ),
-        )
+        queue_service = build_queue_service(settings)
 
         # Bot
         bot = ArgosVisionBot(
