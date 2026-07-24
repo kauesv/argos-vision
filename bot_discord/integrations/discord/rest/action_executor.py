@@ -40,6 +40,12 @@ class DiscordActionHTTPError(DiscordActionError):
 class DiscordActionExecutor:
     BASE_URL = "https://discord.com/api/v10"
     ADMINISTRATOR_PERMISSION = 0x8
+    PERMISSION_BITS = {
+        "kick_members": 0x2,
+        "ban_members": 0x4,
+        "manage_roles": 0x10000000,
+        "moderate_members": 0x10000000000,
+    }
 
     def __init__(
         self,
@@ -54,6 +60,7 @@ class DiscordActionExecutor:
         self._owns_client = client is None
         self._max_retries = max_retries
         self._timeout_seconds = timeout_seconds
+        self._bot_user_id: int | None = None
 
     async def __aenter__(self) -> DiscordActionExecutor:
         self._ensure_client()
@@ -376,6 +383,126 @@ class DiscordActionExecutor:
                 return True
 
         return False
+
+    async def bot_missing_guild_permissions(
+        self,
+        guild_id: int,
+        permissions: tuple[str, ...],
+    ) -> list[str]:
+        bot_user_id = await self._get_bot_user_id()
+        guild = await self._request(
+            "GET",
+            f"/guilds/{guild_id}",
+            expected_statuses={200},
+        )
+        if isinstance(guild, dict) and str(guild.get("owner_id")) == str(bot_user_id):
+            return []
+
+        member = await self._request(
+            "GET",
+            f"/guilds/{guild_id}/members/{bot_user_id}",
+            expected_statuses={200},
+        )
+        if not isinstance(member, dict):
+            return list(permissions)
+
+        member_role_ids = {
+            str(role_id)
+            for role_id in member.get("roles", [])
+            if role_id is not None
+        }
+        member_role_ids.add(str(guild_id))
+
+        roles = await self._request(
+            "GET",
+            f"/guilds/{guild_id}/roles",
+            expected_statuses={200},
+        )
+        if not isinstance(roles, list):
+            return list(permissions)
+
+        permission_value = 0
+        for role in roles:
+            if not isinstance(role, dict) or str(role.get("id")) not in member_role_ids:
+                continue
+            try:
+                permission_value |= int(str(role.get("permissions", "0")))
+            except ValueError:
+                continue
+
+        if permission_value & self.ADMINISTRATOR_PERMISSION:
+            return []
+
+        missing: list[str] = []
+        for permission in permissions:
+            bit = self.PERMISSION_BITS.get(permission)
+            if bit is None or not permission_value & bit:
+                missing.append(permission)
+        return missing
+
+    async def bot_role_hierarchy_error(
+        self,
+        guild_id: int,
+        role_id: int,
+    ) -> str | None:
+        bot_user_id = await self._get_bot_user_id()
+        member = await self._request(
+            "GET",
+            f"/guilds/{guild_id}/members/{bot_user_id}",
+            expected_statuses={200},
+        )
+        roles = await self._request(
+            "GET",
+            f"/guilds/{guild_id}/roles",
+            expected_statuses={200},
+        )
+        if not isinstance(member, dict) or not isinstance(roles, list):
+            return "Nao consegui validar a hierarquia do cargo selecionado."
+
+        roles_by_id = {
+            str(role.get("id")): role
+            for role in roles
+            if isinstance(role, dict) and role.get("id") is not None
+        }
+        target_role = roles_by_id.get(str(role_id))
+        if target_role is None:
+            return "Cargo selecionado nao encontrado."
+        if str(role_id) == str(guild_id):
+            return "O cargo @everyone nao pode ser usado nesta acao."
+
+        bot_role_ids = {
+            str(role_id)
+            for role_id in member.get("roles", [])
+            if role_id is not None
+        }
+        bot_role_ids.add(str(guild_id))
+        bot_top_position = max(
+            (
+                int(role.get("position", 0))
+                for role_id, role in roles_by_id.items()
+                if role_id in bot_role_ids
+            ),
+            default=0,
+        )
+        target_position = int(target_role.get("position", 0))
+        if target_position >= bot_top_position:
+            return "O cargo do bot precisa estar acima do cargo selecionado na hierarquia do Discord."
+        return None
+
+    async def _get_bot_user_id(self) -> int:
+        if self._bot_user_id is not None:
+            return self._bot_user_id
+
+        user = await self._request(
+            "GET",
+            "/users/@me",
+            expected_statuses={200},
+        )
+        if not isinstance(user, dict) or user.get("id") is None:
+            raise DiscordActionError("Discord API did not return the current bot user.")
+
+        self._bot_user_id = int(str(user["id"]))
+        return self._bot_user_id
 
     def _ensure_client(self) -> httpx.AsyncClient:
         if self._client is None:

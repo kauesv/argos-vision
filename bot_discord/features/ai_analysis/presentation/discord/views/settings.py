@@ -14,6 +14,13 @@ from bot_discord.integrations.discord.ui.interaction import (
     safe_refresh_view,
     safe_send_message,
 )
+from bot_discord.integrations.discord.permissions import (
+    DiscordPermissionError,
+    ensure_ai_analysis_guild_baseline,
+    ensure_channel_can_be_monitored,
+    ensure_channel_can_receive_logs,
+    ensure_moderation_action_baseline,
+)
 from bot_discord.integrations.discord.choices import (
     ACTION_CHOICES,
     AI_PROVIDER_CHOICES,
@@ -492,6 +499,15 @@ class BaseActionConfigModal(discord.ui.Modal):
             return
 
         try:
+            ensure_ai_analysis_guild_baseline(interaction.guild)
+            if self.action_type in {"ban", "kick", "mute", "add_role", "remove_role"}:
+                guild = interaction.guild
+                role = guild.get_role(role_id) if guild is not None and role_id is not None else None
+                ensure_moderation_action_baseline(
+                    guild=guild,
+                    action_type=self.action_type,
+                    role=role,
+                )
             action = await self.service.upsert_action(
                 guild_id=self.guild_id,
                 name=str(self.name),
@@ -503,7 +519,7 @@ class BaseActionConfigModal(discord.ui.Modal):
                 notification_delivery=notification_delivery,
                 action_id=self.action_id,
             )
-        except ValueError as exc:
+        except (DiscordPermissionError, ValueError) as exc:
             error_message = str(exc)
             if self.action_type == "notification":
                 error_message = f"{error_message}\n{format_notification_template_tags()}"
@@ -1421,13 +1437,17 @@ class ChannelEditorView(ManagedView):
             return
 
         try:
+            guild = interaction.guild or self.discord_guild
+            channel = _resolve_text_channel(guild, self.selected_channel_id)
+            ensure_ai_analysis_guild_baseline(guild)
+            ensure_channel_can_be_monitored(channel)
             config = await self.service.upsert_channel_config(
                 guild_id=self.guild_id,
                 channel_id=self.selected_channel_id,
                 collection_minutes=self.collection_minutes,
                 rule_ids=sorted(self.selected_rule_ids),
             )
-        except (LookupError, ValueError) as exc:
+        except (DiscordPermissionError, LookupError, ValueError) as exc:
             await safe_followup_send(
                 self._interaction_scope,
                 interaction,
@@ -2112,11 +2132,19 @@ class LogAddView(LogSubView):
             )
             return
 
-        config = await self.service.upsert_log_channel_config(
-            guild_id=self.guild_id,
-            channel_id=self.selected_channel_id,
-            log_type=self.selected_log_type,
-        )
+        try:
+            guild = interaction.guild or self.discord_guild
+            channel = _resolve_text_channel(guild, self.selected_channel_id)
+            ensure_ai_analysis_guild_baseline(guild)
+            ensure_channel_can_receive_logs(channel)
+            config = await self.service.upsert_log_channel_config(
+                guild_id=self.guild_id,
+                channel_id=self.selected_channel_id,
+                log_type=self.selected_log_type,
+            )
+        except DiscordPermissionError as exc:
+            await interaction.response.send_message(str(exc), ephemeral=True)
+            return
         await self.settings_view.refresh_message()
         if not await safe_refresh_view(
             self._interaction_scope,

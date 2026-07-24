@@ -5,9 +5,16 @@ from langchain_core.tracers.langchain import wait_for_all_tracers
 
 from bot_discord.integrations.discord.rest.action_executor import (
     DiscordActionError,
+    DiscordActionHTTPError,
     DiscordActionExecutor,
 )
 from bot_discord.integrations.discord.log_clients import RestDiscordLogClient
+from bot_discord.integrations.discord.permissions import (
+    ACTION_OPERATION_LABELS,
+    DiscordPermissionError,
+    MODERATION_ACTION_GUILD_PERMISSIONS,
+    required_permissions_for_action,
+)
 from config import get_settings
 from database.connection import Database
 from domain.models import AIAnalysisActionConfig, AIAnalysisRuleWithActions
@@ -88,6 +95,63 @@ def _build_action_reason(
     )
 
 
+def _permission_action_key(action: AIAnalysisActionConfig) -> str:
+    if action.action_type == "notification" and action.notification_delivery == "channel":
+        return "notification_channel"
+    return action.action_type
+
+
+def _discord_permission_error_for_action(
+    action: AIAnalysisActionConfig,
+    exc: Exception,
+) -> Exception:
+    if not isinstance(exc, DiscordActionHTTPError) or exc.status_code != 403:
+        return exc
+
+    action_key = _permission_action_key(action)
+    return DiscordPermissionError(
+        operation=ACTION_OPERATION_LABELS.get(action_key, f"executar {action.action_type}"),
+        missing_permissions=list(
+            required_permissions_for_action(
+                action.action_type,
+                delivery=action.notification_delivery,
+            )
+        ),
+    )
+
+
+async def _ensure_rest_action_permissions(
+    executor: DiscordActionExecutor,
+    guild_id: int,
+    action: AIAnalysisActionConfig,
+) -> None:
+    action_key = _permission_action_key(action)
+    required_guild_permissions = MODERATION_ACTION_GUILD_PERMISSIONS.get(action_key, ())
+
+    if not required_guild_permissions:
+        return
+
+    missing_permissions = await executor.bot_missing_guild_permissions(
+        guild_id,
+        required_guild_permissions,
+    )
+    if missing_permissions:
+        raise DiscordPermissionError(
+            operation=ACTION_OPERATION_LABELS.get(action_key, f"executar {action.action_type}"),
+            missing_permissions=missing_permissions,
+        )
+
+    if action.action_type in {"add_role", "remove_role"}:
+        if action.role_id is None:
+            raise ValueError(f"Action {action.id} {action.action_type} sem role_id.")
+        hierarchy_error = await executor.bot_role_hierarchy_error(guild_id, action.role_id)
+        if hierarchy_error:
+            raise DiscordPermissionError(
+                operation=ACTION_OPERATION_LABELS.get(action_key, f"executar {action.action_type}"),
+                reason=hierarchy_error,
+            )
+
+
 def _format_notification_message(
     *,
     action: AIAnalysisActionConfig,
@@ -147,6 +211,7 @@ async def _execute_action(
         action=action,
         violation=violation,
     )
+    await _ensure_rest_action_permissions(executor, guild_id, action)
 
     if action.action_type == "ban":
         await executor.ban_user(
@@ -282,7 +347,8 @@ async def _execute_violation_actions(
                     message=messages_by_id.get(violation.message_id),
                     violation_message_ids=violation_message_ids,
                 )
-            except (DiscordActionError, ValueError) as exc:
+            except (DiscordActionError, DiscordPermissionError, ValueError) as exc:
+                exc = _discord_permission_error_for_action(action, exc)
                 await log_service.action_failed(
                     guild_id=guild_id,
                     channel_id=channel_id,

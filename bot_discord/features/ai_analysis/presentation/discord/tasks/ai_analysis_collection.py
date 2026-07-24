@@ -7,6 +7,10 @@ import discord
 from discord.ext import commands, tasks
 
 from bot_discord.integrations.discord.log_clients import BotDiscordLogClient
+from bot_discord.integrations.discord.permissions import (
+    format_permission_list,
+    missing_watched_channel_permissions,
+)
 from bot_discord.features.ai_analysis.application.services import AIAnalysisSetupService
 from domain.models import AIAnalysisBatch, AIAnalysisChannelConfig
 from infrastructure.queue.registry import get_queue_definition_by_handler
@@ -236,6 +240,19 @@ class AIAnalysisCollectionTask(commands.Cog):
                     self.log_service,
                     config,
                     reason="channel not found or no longer visible to the bot",
+                )
+                continue
+
+            missing_permissions = missing_watched_channel_permissions(channel)
+            if missing_permissions:
+                await _disable_channel_config(
+                    self.repository,
+                    self.log_service,
+                    config,
+                    reason=(
+                        "missing bot permissions: "
+                        f"{format_permission_list(missing_permissions)}"
+                    ),
                 )
                 continue
 

@@ -22,6 +22,13 @@ from bot_discord.integrations.discord.ui.pagination import (
     PaginatedEmbedView,
     paginate_lines,
 )
+from bot_discord.integrations.discord.permissions import (
+    DiscordPermissionError,
+    ensure_ai_analysis_guild_baseline,
+    ensure_channel_can_be_monitored,
+    ensure_channel_can_receive_logs,
+    ensure_moderation_action_baseline,
+)
 
 
 def _parse_rule_ids(value: str) -> list[int]:
@@ -110,13 +117,15 @@ class AiAnalysisAdminGroup(BaseAdminGroup):
 
         try:
             parsed_rule_ids = _parse_rule_ids(rule_ids)
+            ensure_ai_analysis_guild_baseline(interaction.guild)
+            ensure_channel_can_be_monitored(channel)
             config = await self.service.upsert_channel_config(
                 guild_id=interaction.guild_id,
                 channel_id=channel.id,
                 collection_minutes=minutes,
                 rule_ids=parsed_rule_ids,
             )
-        except (LookupError, ValueError) as exc:
+        except (DiscordPermissionError, LookupError, ValueError) as exc:
             await interaction.followup.send(str(exc), ephemeral=True)
             return
 
@@ -148,6 +157,13 @@ class AiAnalysisAdminGroup(BaseAdminGroup):
         if not await self._defer_ephemeral(interaction):
             return
         await self._ensure_guild(interaction)
+
+        try:
+            ensure_ai_analysis_guild_baseline(interaction.guild)
+            ensure_channel_can_be_monitored(channel)
+        except DiscordPermissionError as exc:
+            await interaction.followup.send(str(exc), ephemeral=True)
+            return
 
         config = await self.service.set_channel_interval(
             guild_id=interaction.guild_id,
@@ -243,12 +259,14 @@ class AiAnalysisAdminGroup(BaseAdminGroup):
         await self._ensure_guild(interaction)
 
         try:
+            ensure_ai_analysis_guild_baseline(interaction.guild)
+            ensure_channel_can_be_monitored(channel)
             await self.service.add_rule_to_channel(
                 guild_id=interaction.guild_id,
                 channel_id=channel.id,
                 rule_id=rule_id,
             )
-        except (LookupError, ValueError) as exc:
+        except (DiscordPermissionError, LookupError, ValueError) as exc:
             await interaction.followup.send(str(exc), ephemeral=True)
             return
 
@@ -303,6 +321,13 @@ class AiAnalysisAdminGroup(BaseAdminGroup):
         if not await self._defer_ephemeral(interaction):
             return
         await self._ensure_guild(interaction)
+
+        try:
+            ensure_ai_analysis_guild_baseline(interaction.guild)
+            ensure_channel_can_receive_logs(channel)
+        except DiscordPermissionError as exc:
+            await interaction.followup.send(str(exc), ephemeral=True)
+            return
 
         config = await self.service.upsert_log_channel_config(
             guild_id=interaction.guild_id,
@@ -645,6 +670,13 @@ class AiAnalysisAdminGroup(BaseAdminGroup):
         await self._ensure_guild(interaction)
 
         try:
+            ensure_ai_analysis_guild_baseline(interaction.guild)
+            if action_type.value in {"ban", "kick", "mute", "add_role", "remove_role"}:
+                ensure_moderation_action_baseline(
+                    guild=interaction.guild,
+                    action_type=action_type.value,
+                    role=role,
+                )
             action = await self.service.upsert_action(
                 guild_id=interaction.guild_id,
                 name=name,
@@ -654,7 +686,7 @@ class AiAnalysisAdminGroup(BaseAdminGroup):
                 role_id=role.id if role is not None else None,
                 message_template=message_template,
             )
-        except ValueError as exc:
+        except (DiscordPermissionError, ValueError) as exc:
             await interaction.followup.send(str(exc), ephemeral=True)
             return
 
