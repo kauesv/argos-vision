@@ -1,4 +1,5 @@
 import os
+from uuid import uuid4
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -8,12 +9,13 @@ import pytest_asyncio
 from cryptography.fernet import Fernet
 from dotenv import load_dotenv
 from redis.exceptions import RedisError
+from rq import Queue
+from rq.serializers import JSONSerializer
 
 from config import Settings, get_settings
 from database.connection import Database
 from infrastructure.queue.factory import build_queue_service
-from infrastructure.queue.registry import AI_ANALYSIS_BATCH_HANDLER, get_queue_definition_by_handler
-from infrastructure.queue.rq import build_queue, build_redis_connection
+from infrastructure.queue.rq import build_redis_connection
 from repositories.ai_analysis.ai_analysis_repository import AiAnalysisRepository
 
 
@@ -114,18 +116,23 @@ def integration_queue_service():
         RQ_FAILURE_TTL=60,
     )
     connection = build_redis_connection(settings)
-    definition = get_queue_definition_by_handler(AI_ANALYSIS_BATCH_HANDLER)
-    queue = build_queue(settings, definition.queue_name, connection=connection)
+    queue_name = f"test-ai-analysis-collection-{uuid4().hex}"
+    queue = Queue(
+        name=queue_name,
+        connection=connection,
+        default_timeout=settings.rq_job_timeout,
+        serializer=JSONSerializer,
+    )
     try:
         connection.ping()
         queue.empty()
     except RedisError as exc:
         connection.close()
         pytest.skip(f"TEST_REDIS_URL is set, but Redis is not available: {exc}")
-    service = build_queue_service(settings, {definition.queue_name: queue})
+    service = build_queue_service(settings, {queue.name: queue})
 
     try:
         yield service, queue
     finally:
-        queue.empty()
+        queue.delete(delete_jobs=True)
         connection.close()
