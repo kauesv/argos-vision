@@ -1,233 +1,302 @@
 # Argos Vision
 
-Bot de moderacao para Discord com coleta assíncrona de mensagens, persistência em PostgreSQL e processamento desacoplado via Redis/RQ.
+Argos Vision e um bot de moderacao para Discord que coleta mensagens de canais monitorados, analisa o conteudo com modelos de IA e executa acoes moderativas configuradas por servidor.
 
-O projeto hoje já cobre a base operacional para monitorar canais, registrar regras/configurações por servidor e enfileirar lotes de mensagens para análise. O worker consome o payload, busca o modelo ativo e analisa as mensagens com as regras vinculadas ao canal monitorado.
+O runtime atual combina Discord, PostgreSQL, Redis/RQ, LangChain e LangSmith. O bot cuida de comandos, paineis administrativos, coleta periodica e sincronizacao de guilds. O worker consome batches da fila, chama o modelo ativo, registra logs e executa as acoes no Discord via REST.
 
-## Visão geral
-
-O runtime é dividido em três partes:
-
-1. `app.py`: sobe o bot Discord, inicializa o schema PostgreSQL e registra comandos, eventos e tarefas.
-2. `bot_discord/tasks/ai_analysis_collection.py`: roda a cada minuto, coleta novas mensagens dos canais monitorados e cria batches.
-3. `worker.py` + `workers/ai_analysis_jobs.py`: consome jobs do Redis/RQ, marca o batch como `processing`/`processed` ou `failed` e atualiza o cursor de coleta do canal.
-
-## Funcionalidades atuais
-
-- Sincronização de metadados das guilds visíveis ao bot no startup, entrada e refresh diário.
-- Configuração por servidor de canais monitorados para coleta periódica.
-- Configuração de canais de log por tipo de evento.
-- Cadastro de providers e modelos de IA por guild.
-- Cadastro de regras de análise com tipo de violação, ação e severidade.
-- Vinculação de regras reutilizáveis a diferentes canais monitorados.
-- Persistência de batches de mensagens em PostgreSQL.
-- Enfileiramento assíncrono com Redis + RQ.
-- Comandos administrativos para inspeção, reprocessamento e purge de batches na fila.
-
-## Fluxo de processamento
-
-1. Um administrador habilita um canal com `/ai_analysis channel_watch`, informando uma ou mais regras.
-2. A task `ai_analysis_collection_loop` verifica periodicamente quais canais já atingiram o intervalo de coleta.
-3. As mensagens novas são serializadas com conteúdo, anexos, reações e metadados básicos.
-4. O bot cria um registro em `ai_analysis_batch` e envia o payload para a fila `ai-analysis-collection`.
-5. O worker busca as regras vinculadas ao canal do batch e chama o provedor/modelo ativo.
-6. Ao concluir, o worker marca o batch como processado e avança `last_message_at` do canal.
-
-## Arquitetura
-
-### Camadas principais
-
-- `bot_discord/`: bot, comandos slash/prefix, eventos e tasks.
-- `database/`: conexão PostgreSQL e schema.
-- `repositories/`: acesso a dados de guilds, canais, regras, providers, modelos, logs e batches.
-- `infrastructure/queue/`: registry de filas e adaptadores RQ.
-- `workers/`: handlers executados fora do processo principal do bot.
-- `domain/`: modelos e enums da aplicação.
-
-### Persistência
-
-- Banco principal: PostgreSQL (`postgresql://postgres:postgres@postgres:5432/argos_vision` por padrão no Compose).
-- Fila: Redis.
-- Jobs: RQ com serialização JSON.
-
-## Comandos do bot
-
-### Prefix command
-
-- `av!ping`
-
-### Slash commands
-
-- `/ping`
-
-### Grupo `/ai_analysis`
-
-- `/ai_analysis channel_watch`
-- `/ai_analysis channel_interval`
-- `/ai_analysis channel_unwatch`
-- `/ai_analysis channel_rules_list`
-- `/ai_analysis channel_rule_add`
-- `/ai_analysis channel_rule_remove`
-- `/ai_analysis log_channel_add`
-- `/ai_analysis log_channels_list`
-- `/ai_analysis log_channel_remove`
-- `/ai_analysis settings`
-- `/ai_analysis rule_add`
-- `/ai_analysis rules_list`
-- `/ai_analysis rule_remove`
-
-### Grupo `/queue`
-
-- `/queue panel`
-
-## Requisitos
-
-- Python 3.14
-- Redis 7+
-- Token de bot do Discord com intents compatíveis
-
-## Variáveis de ambiente
-
-O arquivo `.env.example` documenta as variáveis aceitas:
-
-```env
-DISCORD_TOKEN=""
-GUILD_ID=""
-DATABASE_URL="postgresql://postgres:postgres@localhost:5432/argos_vision"
-REDIS_URL="redis://redis:6379/0"
-RQ_JOB_TIMEOUT="300"
-RQ_RESULT_TTL="432000"
-RQ_FAILURE_TTL="1209600"
-RQ_RETRY_MAX="2"
-RQ_JOB_TTL="1800"
-API_KEY_ENCRYPTION_KEY=""
-```
-
-Notas:
-
-- `GUILD_ID` existe no exemplo, mas não é consumido pelo código atual.
-- `DISCORD_TOKEN` é obrigatório.
-- `REDIS_URL` precisa apontar para a mesma instância usada pelo bot e pelo worker.
-- `API_KEY_ENCRYPTION_KEY` é obrigatório para cadastrar ou ler API keys criptografadas de provedores de IA. Gere com `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`.
-
-## Execução local
-
-### 1. Instalar dependências
-
-```bash
-python -m venv .venv
-.venv\Scripts\activate
-pip install -r requirements.txt
-```
-
-### 2. Configurar ambiente
+## Quick start
 
 ```bash
 copy .env.example .env
 ```
 
-Preencha ao menos `DISCORD_TOKEN`.
+Antes de subir os servicos, preencha no `.env` pelo menos:
 
-### 3. Subir o Redis
-
-Se tiver Docker:
-
-```bash
-docker run --name argos-redis -p 6379:6379 redis:7-alpine
-```
-
-Se rodar Redis localmente em outra porta/host, ajuste `REDIS_URL`.
-
-### 4. Iniciar os processos
-
-Terminal 1:
-
-```bash
-python app.py
-```
-
-Terminal 2:
-
-```bash
-python worker.py
-```
-
-## Execução com Docker Compose
-
-O `docker-compose.yml` sobe quatro serviços:
-
-- `bot`
-- `worker`
-- `redis`
-- `postgres`
-
-Subida:
+- `DISCORD_TOKEN`
+- `API_KEY_ENCRYPTION_KEY`
+- `POSTGRES_DB`, `POSTGRES_USER` e `POSTGRES_PASSWORD`
 
 ```bash
 docker compose up --build
 ```
 
-Portas expostas:
+Depois que o bot estiver online, use `/settings` ou `/ai_analysis settings` no Discord para configurar o servidor.
 
-- `8080`: mapeada no serviço `bot` hoje, embora a aplicação não exponha servidor HTTP.
+## Funcionalidades
 
-Volumes:
+- Sincronizacao das guilds visiveis ao bot no startup, entrada em servidor e rotina diaria.
+- Painel global de configuracoes do servidor com `/settings`.
+- Configuracao de analise por IA por guild.
+- Monitoramento de canais de texto com intervalo configuravel.
+- Cadastro de modelos de IA por provider: OpenAI, Google, Anthropic e Ollama.
+- Cadastro de regras reutilizaveis por tipo de violacao e severidade.
+- Vinculo de multiplas regras a canais monitorados.
+- Cadastro de acoes reutilizaveis e vinculo ordenado de acoes a regras.
+- Execucao de acoes moderativas quando a IA detecta violacoes.
+- Logs configuraveis para falhas, batches de mensagens e acoes.
+- Painel administrativo de fila com detalhes, reprocessamento e purge de batches.
+- Relatorios de uso/custo de IA via LangSmith.
+- Recuperacao de batches interrompidos quando o worker inicia.
+- Testes unitarios e de integracao com pytest.
 
-- `postgres-data`: persistência do PostgreSQL
-- `redis-data`: persistência do Redis
+## Fluxo de processamento
 
-## Banco de dados
+1. Um administrador abre `/ai_analysis settings`.
+2. Pelo painel, o administrador configura um modelo ativo.
+3. Pelo painel, o administrador cria regras de analise.
+4. Pelo painel, o administrador cria acoes moderativas e vincula acoes a regras.
+5. Pelo painel, o administrador configura os canais monitorados.
+6. A task `ai_analysis_collection_loop` roda a cada minuto e coleta mensagens novas dos canais elegiveis.
+7. O bot persiste um registro em `ai_analysis_batch` e enfileira o payload em `ai-analysis-collection`.
+8. `worker.py` consome o job RQ, marca o batch como `processing` e busca regras/acoes/modelo ativo.
+9. `AIAnalysisService` monta o prompt estruturado e chama o modelo via LangChain.
+10. O worker executa as acoes configuradas para cada violacao detectada.
+11. O batch e marcado como `processed` ou `failed`, logs sao enviados e o cursor do canal avanca.
 
-O schema é aplicado automaticamente no startup do bot a partir de `database/schemas/tables.sql`.
-
-Tabelas principais:
-
-- `guild`
-- `ai_analysis_channel_config`
-- `ai_analysis_channel_rule`
-- `ai_analysis_log_channel_config`
-- `ai_analysis_provider_config`
-- `ai_analysis_model_config`
-- `ai_analysis_rule_config`
-- `ai_analysis_batch`
-
-O schema e os indices sao aplicados no startup a partir de `database/schemas/tables.sql`, sem framework de migration dedicado.
-
-## Dependências principais
-
-- `discord.py`
-- `asyncpg`
-- `redis`
-- `rq`
-- `pydantic`
-- `pydantic-settings`
-
-`langchain`, `langgraph` e `httpx` já estão no ambiente, mas ainda não aparecem no pipeline ativo de processamento.
-
-## Estado atual e limitações
-
-- As configurações de providers, modelos e regras já são persistidas e usadas na análise, mas as ações de moderação ainda não são materializadas automaticamente.
-- Existe mapeamento de `GUILD_ID` no `.env.example`, porém essa variável não participa do runtime atual.
-- A porta `8080` no serviço `bot` parece reservada para uso futuro.
-
-## Estrutura resumida
+## Arquitetura
 
 ```text
 .
-|-- app.py
-|-- worker.py
-|-- bot_discord/
-|-- database/
-|-- domain/
-|-- infrastructure/
-|-- repositories/
-|-- workers/
-|-- tests/
-|-- Dockerfile
-`-- docker-compose.yml
+|-- app.py                         # processo principal do bot Discord
+|-- worker.py                      # worker RQ para processamento de batches
+|-- config.py                      # settings via pydantic-settings
+|-- bot_discord/                   # comandos, views, eventos, tasks e integracoes Discord
+|-- database/                      # conexao PostgreSQL e schema SQL
+|-- domain/                        # modelos, enums e especificacoes de dominio
+|-- infrastructure/queue/          # registry, Redis/RQ e servico de filas
+|-- repositories/                  # acesso a dados
+|-- services/                      # LLMs, logs e relatorios LangSmith
+|-- workers/                       # jobs e recuperacao do worker
+`-- tests/                         # testes unitarios e de integracao
 ```
 
-## Próximos passos naturais
+### Processos
 
-- Enviar eventos para os canais de log configurados.
-- Materializar ações de moderação (`notification`, `mute`, `kick`, `ban`, etc.) com trilha de auditoria.
+- `app.py`: inicializa o schema PostgreSQL, monta dependencias, carrega extensoes do bot e sincroniza slash commands.
+- `worker.py`: monta filas RQ, recupera batches interrompidos e processa a fila `ai-analysis-collection`.
+
+### Camadas principais
+
+- `bot_discord/`: comandos prefix/slash, paineis, eventos, permissao Discord, chamadas REST e coleta periodica.
+- `database/`: wrapper de conexao asyncpg e aplicacao do schema.
+- `repositories/`: consultas e persistencia para guilds, canais, regras, acoes, providers, modelos, logs e batches.
+- `infrastructure/queue/`: definicao das filas suportadas e adaptador Redis/RQ com serializacao JSON.
+- `services/llms/`: prompts, schemas de resposta estruturada e factory de modelos LangChain.
+- `workers/`: job de analise, execucao de acoes e recovery de batches em `processing`.
+
+## Comandos registrados do bot
+
+A interface administrativa principal usa paineis guiados. Os comandos administrativos sao comandos slash de guild e exigem permissao de administrador.
+
+### Basicos
+
+- `av!ping`: comando prefixado simples para validar se o bot esta respondendo.
+- `/ping`: comando slash simples para validar se a sincronizacao de comandos e a resposta do bot estao funcionando.
+- `/settings`: abre o painel global de configuracoes do servidor.
+
+### `/ai_analysis`
+
+- `/ai_analysis settings`: abre o painel guiado da analise por IA. E por ele que o administrador configura modelos, regras, acoes, canais monitorados e canais de log.
+
+### `/queue`
+
+- `/queue panel`: abre o painel de administracao da fila. Ajuda a inspecionar batches, visualizar detalhes, reenfileirar processamento e remover batches quando necessario.
+
+### `/ai_usage`
+
+- `/ai_usage panel`: abre o painel de relatorios de uso da IA. Consulta dados do LangSmith para acompanhar consumo de tokens, custos e uso por canal, servidor ou modelo.
+
+## Acoes suportadas
+
+As acoes sao cadastradas separadamente e vinculadas a regras com ordem de execucao.
+
+- `ban`: bane o usuario e pode apagar historico recente de mensagens.
+- `kick`: remove o usuario do servidor.
+- `mute`: aplica timeout temporario.
+- `add_role`: adiciona um cargo ao usuario.
+- `remove_role`: remove um cargo do usuario.
+- `delete_violation_messages`: apaga as mensagens do payload associadas a violacao.
+- `notification`: envia notificacao por DM ou no canal, usando template configuravel.
+
+Permissoes e hierarquia de cargos sao validadas no cadastro e/ou execucao. Falhas esperadas sao registradas nos canais de log configurados.
+
+## Requisitos
+
+- Python 3.14, alinhado ao `Dockerfile`.
+- PostgreSQL 16 ou compativel.
+- Redis 7 ou compativel.
+- Bot Discord com intents de guilds, mensagens, conteudo de mensagens, membros e reacoes.
+- API key do provider de IA usado pela guild.
+- `API_KEY_ENCRYPTION_KEY` para armazenar chaves de provider criptografadas.
+
+## Permissoes do bot
+
+As permissoes exatas dependem das acoes configuradas. Para operar o fluxo completo, o bot pode precisar de:
+
+- ler canais e historico de mensagens;
+- enviar mensagens em canais de log;
+- gerenciar mensagens para `delete_violation_messages`;
+- banir membros para `ban`;
+- expulsar membros para `kick`;
+- moderar membros para `mute`;
+- gerenciar cargos para `add_role` e `remove_role`.
+
+Para acoes com cargos, a hierarquia do cargo do bot no Discord tambem precisa estar acima dos cargos que ele vai gerenciar.
+
+## Variaveis de ambiente
+
+Use `.env.example` como fonte completa. As variaveis mais importantes sao:
+
+| Variavel | Obrigatoria | Uso |
+| --- | --- | --- |
+| `DISCORD_TOKEN` | Sim | Token usado pelo bot, worker, logs e acoes REST do Discord. |
+| `DATABASE_URL` | Sim | URL usada pelos processos Python para acessar o PostgreSQL. |
+| `REDIS_URL` | Sim | URL da instancia Redis compartilhada por bot e worker. |
+| `API_KEY_ENCRYPTION_KEY` | Sim | Chave Fernet usada para criptografar API keys dos providers de IA. |
+| `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | Sim no Compose | Credenciais usadas pelo servico PostgreSQL do Docker Compose. |
+| `LANGSMITH_API_KEY`, `LANGSMITH_PROJECT` | Opcional | Necessarias para relatorios em `/ai_usage`. |
+| `TEST_DATABASE_URL`, `TEST_REDIS_URL` | Opcional | Usadas nos testes de integracao. |
+
+`GUILD_ID` esta no exemplo, mas nao e consumido pelo runtime atual.
+
+Para gerar `API_KEY_ENCRYPTION_KEY`:
+
+```bash
+python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+```
+
+## Docker Compose
+
+Suba os servicos:
+
+```bash
+docker compose up --build
+```
+
+Servicos definidos:
+
+- `bot`: executa `python app.py`.
+- `worker`: executa `python worker.py`.
+- `postgres`: banco principal com volume `postgres-data`.
+- `redis`: fila RQ com volume `redis-data`.
+
+O Compose expoe apenas o PostgreSQL em `${POSTGRES_PORT:-5432}`. O bot nao expoe servidor HTTP.
+
+## Execucao local
+
+1. Crie e ative o ambiente virtual.
+
+```bash
+python -m venv .venv
+.venv\Scripts\activate
+```
+
+2. Instale as dependencias.
+
+```bash
+pip install -r requirements.txt
+```
+
+3. Crie `.env` e ajuste URLs locais.
+
+```bash
+copy .env.example .env
+```
+
+Exemplo para dependencias locais:
+
+```env
+DATABASE_URL="postgresql://postgres:postgres@localhost:5432/argos_vision"
+REDIS_URL="redis://localhost:6379/0"
+```
+
+4. Inicie PostgreSQL e Redis.
+
+5. Rode o bot em um terminal.
+
+```bash
+python app.py
+```
+
+6. Rode o worker em outro terminal.
+
+```bash
+python worker.py
+```
+
+## Banco de dados
+
+O schema e aplicado automaticamente pelo bot no startup a partir de `database/schemas/tables.sql`. Nao ha framework de migrations dedicado neste momento.
+
+As principais entidades persistidas sao guilds, canais monitorados, canais de log, providers/modelos de IA, regras, acoes, vinculos regra-acao e batches de processamento.
+
+## Filas
+
+A fila registrada hoje e:
+
+```text
+ai-analysis-collection
+handler: workers.ai_analysis_jobs.process_ai_analysis_batch
+```
+
+Os jobs usam Redis/RQ com `JSONSerializer`. O bot enfileira batches e o worker processa. O painel `/queue` opera sobre batches persistidos no PostgreSQL e jobs ainda disponiveis no Redis/RQ.
+
+Quando `worker.py` inicia, ele tambem tenta recuperar batches que ficaram presos em `processing` por interrupcao do processo anterior.
+
+## Observabilidade
+
+- Logs de operacao da analise podem ser enviados a canais Discord configurados por `log_type`: `failure`, `message_batches` e `action`.
+- As chamadas de LLM recebem tags e metadata de LangSmith: feature, guild, canal, batch, provider e modelo.
+- `/ai_usage` consulta LangSmith para relatorios por canal, servidor ou modelo.
+
+## Testes
+
+Configuracao pytest:
+
+- testes em `tests/`;
+- `pythonpath = ["."]`;
+- `asyncio_mode = "auto"`;
+- marker `integration` para testes que dependem de PostgreSQL ou Redis.
+
+Rodar todos os testes:
+
+```bash
+pytest
+```
+
+Rodar apenas unitarios:
+
+```bash
+pytest tests/unit
+```
+
+Rodar integracao:
+
+```bash
+pytest -m integration
+```
+
+Para testes de integracao, configure `TEST_DATABASE_URL`, `TEST_REDIS_URL` e `ALLOW_TEST_DB_TRUNCATE` conforme o ambiente local.
+
+## Troubleshooting
+
+- Comandos slash nao aparecem: confirme que o bot esta online, que `app.py` iniciou sem erro e que o bot tem permissao no servidor.
+- Bot nao conecta: verifique `DISCORD_TOKEN` e intents habilitadas no portal do Discord.
+- Worker nao processa: confirme que `REDIS_URL` aponta para a mesma instancia usada pelo bot.
+- Erro de banco: valide `DATABASE_URL` e se o PostgreSQL esta acessivel.
+- Erro com API key de IA: verifique se `API_KEY_ENCRYPTION_KEY` e uma chave Fernet valida e se o modelo/provider foram configurados no painel.
+- Relatorios de uso falham: configure `LANGSMITH_API_KEY` e `LANGSMITH_PROJECT`, ou desconsidere `/ai_usage` em ambientes sem LangSmith.
+
+## Estado atual
+
+- O bot ja materializa acoes moderativas quando a IA retorna violacoes.
+- Providers, modelos, regras, acoes, vinculos e canais monitorados sao persistidos em PostgreSQL.
+- O schema e aplicado por SQL idempotente no startup, sem controle de versao de migrations.
+- O worker depende do token Discord para executar acoes REST e enviar logs.
+
+## Roadmap
+
+- Criar um agente para analise de arquivos anexados, como `.exe`, `.xlsx` e `.pdf`.
+    - Enviar arquivos recebidos para um sistema de verificacao de seguranca, como VirusTotal.
+    - Retornar o resultado da analise para o servidor.
+    - Tomar as acoes moderativas necessarias com base no resultado da verificacao.
