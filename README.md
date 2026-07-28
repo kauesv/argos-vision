@@ -276,7 +276,7 @@ Rodar integracao:
 pytest -m integration
 ```
 
-Para testes de integracao, configure `TEST_DATABASE_URL`, `TEST_REDIS_URL` e `ALLOW_TEST_DB_TRUNCATE` conforme o ambiente local.
+Para testes de integracao, configure `TEST_DATABASE_URL` com um nome de database descartavel contendo `test`, por exemplo `argos_vision_test`. O fixture cria esse database automaticamente quando ele ainda nao existe. `ALLOW_TEST_DB_TRUNCATE` deve ficar vazio no fluxo normal.
 
 ## Troubleshooting
 

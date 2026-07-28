@@ -2,9 +2,11 @@ import os
 from pathlib import Path
 from urllib.parse import urlparse
 
+import asyncpg
 import pytest
 import pytest_asyncio
 from cryptography.fernet import Fernet
+from dotenv import load_dotenv
 from redis.exceptions import RedisError
 
 from config import Settings, get_settings
@@ -15,9 +17,45 @@ from infrastructure.queue.rq import build_queue, build_redis_connection
 from repositories.ai_analysis.ai_analysis_repository import AiAnalysisRepository
 
 
+load_dotenv(override=True)
+
+_PROTECTED_DATABASE_NAMES = {"argos_vision", "postgres", "template0", "template1"}
+
+
+def _database_name_from_url(database_url: str) -> str:
+    return Path(urlparse(database_url).path).name.lower()
+
+
 def _is_safe_test_database_url(database_url: str) -> bool:
-    database_name = Path(urlparse(database_url).path).name.lower()
+    database_name = _database_name_from_url(database_url)
+    if database_name in _PROTECTED_DATABASE_NAMES:
+        return False
     return "test" in database_name or os.getenv("ALLOW_TEST_DB_TRUNCATE") == "1"
+
+
+def _quote_identifier(identifier: str) -> str:
+    return '"' + identifier.replace('"', '""') + '"'
+
+
+async def _ensure_test_database_exists(database_url: str) -> None:
+    parsed_url = urlparse(database_url)
+    database_name = _database_name_from_url(database_url)
+    admin_database_url = parsed_url._replace(path="/postgres").geturl()
+
+    connection = await asyncpg.connect(admin_database_url)
+    try:
+        exists = await connection.fetchval(
+            "SELECT 1 FROM pg_database WHERE datname = $1",
+            database_name,
+        )
+        if exists:
+            return
+
+        await connection.execute(f"CREATE DATABASE {_quote_identifier(database_name)}")
+    except asyncpg.DuplicateDatabaseError:
+        return
+    finally:
+        await connection.close()
 
 
 async def _truncate_database(database: Database) -> None:
@@ -34,8 +72,10 @@ async def integration_database(monkeypatch):
     if not _is_safe_test_database_url(database_url):
         pytest.skip(
             "TEST_DATABASE_URL must point to a disposable test database. "
-            "Use a database name containing `test` or set ALLOW_TEST_DB_TRUNCATE=1."
+            "Use a database name containing `test`; protected databases are never truncated."
         )
+
+    await _ensure_test_database_exists(database_url)
 
     monkeypatch.setenv("DISCORD_TOKEN", "test-token")
     monkeypatch.setenv("API_KEY_ENCRYPTION_KEY", Fernet.generate_key().decode("ascii"))
