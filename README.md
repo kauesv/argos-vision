@@ -98,6 +98,36 @@ A interface administrativa principal usa paineis guiados. Os comandos administra
 
 - `/ai_analysis settings`: abre o painel guiado da analise por IA. E por ele que o administrador configura modelos, regras, acoes, canais monitorados e canais de log.
 
+### Dicas de configuracao administrativa do AI Analysis
+
+O fluxo recomendado para configurar o servico de analise por IA em `/ai_analysis settings` e preparar primeiro as pecas reutilizaveis e ativar o servico apenas no final.
+
+1. Crie as acoes moderativas em `Configurar regra` > `Configurar acoes` > `Criar acao`.
+   - Selecione o tipo de acao, por exemplo `delete_violation_messages`.
+   - Defina um nome claro, por exemplo `Deletar todas as mensagens com violacao`.
+2. Crie a regra em `Configurar regra`.
+   - Selecione o tipo de violacao, como `Spam`.
+   - Selecione as acoes na ordem em que devem ser executadas.
+   - Defina a severidade.
+   - Descreva a violacao com uma regra objetiva, por exemplo: `Proibido enviar o mesmo texto mais de 2 vezes`.
+      - Leve o intervalo de coleta em conta: se o canal coleta mensagens a cada 10 minutos, uma sequencia curta pode ficar fora do mesmo lote dependendo do momento em que as mensagens foram enviadas.
+      - Para regras novas, vale testar primeiro com um cargo ou cenario controlado e ajustar a descricao ate a IA interpretar a violacao corretamente.
+3. Configure os canais em `Configurar canais`.
+   - Clique em `Cadastrar`.
+   - Selecione o canal monitorado.
+   - Selecione as regras aplicadas a esse canal.
+   - Defina o intervalo de coleta.
+   - Salve a configuracao.
+4. Configure a IA em `Configurar IA`.
+   - Cadastre um provider e informe a API key. A chave e armazenada criptografada no banco.
+   - Clique em `Cadastrar modelo`.
+   - Confira se o nome do modelo esta correto para o provider, por exemplo `gpt-5-nano` ou `gemini-2.5-flash-lite`.
+   - Selecione o provider criado para vincular o modelo.
+5. Configure logs em `Configurar logs`.
+   - Recomenda-se criar um canal de log separado para cada tipo de log.
+   - Adicione um log, selecione o canal, selecione o tipo de log e clique em adicionar.
+6. Depois de validar regras, acoes, canais, IA e logs, clique em `Ativar servico`.
+
 ### `/queue`
 
 - `/queue panel`: abre o painel de administracao da fila. Ajuda a inspecionar batches, visualizar detalhes, reenfileirar processamento e remover batches quando necessario.
