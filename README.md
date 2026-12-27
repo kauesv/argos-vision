@@ -4,6 +4,19 @@ Argos Vision e um bot de moderacao para Discord que coleta mensagens de canais m
 
 O runtime atual combina Discord, PostgreSQL, Redis/RQ, LangChain e LangSmith. O bot cuida de comandos, paineis administrativos, coleta periodica e sincronizacao de guilds. O worker consome batches da fila, chama o modelo ativo, registra logs e executa as acoes no Discord via REST.
 
+## Paginas institucionais
+
+As paginas institucionais ficam em `site/`:
+
+- [Inicio e resumo do projeto](site/index.html)
+- [Termos de Uso](site/termos-de-uso.html)
+- [Politica de Privacidade](site/politica-de-privacidade.html)
+
+As paginas usam `site/styles.css`, sem JavaScript ou dependencias externas.
+Podem ser abertas diretamente no navegador ou publicadas juntas em uma hospedagem
+estatica. O bot nao serve esses arquivos por HTTP; apos a publicacao, cadastre as
+URLs publicas dos documentos no Discord Developer Portal.
+
 ## Quick start
 
 ```bash
@@ -210,7 +223,7 @@ Servicos definidos:
 - `postgres`: banco principal com volume `postgres-data`.
 - `redis`: fila RQ com volume `redis-data`.
 
-O Compose expoe apenas o PostgreSQL em `${POSTGRES_PORT:-5432}`. O bot nao expoe servidor HTTP.
+O Compose expoe apenas o PostgreSQL em `${POSTGRES_PORT:-5435}`. Entre containers, o banco continua acessivel em `postgres:5432`. O bot nao expoe servidor HTTP.
 
 ## Execucao local
 
@@ -236,7 +249,7 @@ copy .env.example .env
 Exemplo para dependencias locais:
 
 ```env
-DATABASE_URL="postgresql://postgres:postgres@localhost:5432/argos_vision"
+DATABASE_URL="postgresql://postgres:postgres@localhost:5435/argos_vision"
 REDIS_URL="redis://localhost:6379/0"
 ```
 

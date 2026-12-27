@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Saiba como o Argos Vision trata mensagens, dados do Discord e registros de moderação e como solicitar acesso, revisão ou exclusão de dados.">
+  <title>Política de Privacidade — Argos Vision</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#conteudo">Ir para o conteúdo</a>
+  <header class="site-header">
+    <p class="brand">Argos Vision</p>
+    <p class="tagline">Moderação para comunidades no Discord</p>
+    <nav aria-label="Navegação principal">
+      <a href="index.html">Início</a>
+      <a href="termos-de-uso.html">Termos de Uso</a>
+      <a href="politica-de-privacidade.html" aria-current="page">Política de Privacidade</a>
+    </nav>
+  </header>
+  <main id="conteudo" tabindex="-1">
+    <article aria-labelledby="titulo">
+      <p class="eyebrow">Documentos legais</p>
+      <h1 id="titulo">Política de Privacidade</h1>
+      <p class="version">Versão 1.0 · Vigência a partir de <time datetime="2026-12-27">27 de dezembro de 2026</time></p>
+      <p class="intro">Esta Política explica como o Argos Vision trata dados para analisar mensagens e executar a moderação configurada em servidores do Discord. Ela abrange o bot, seus painéis no Discord, o processamento com IA e estas páginas institucionais.</p>
+      <aside class="notice" aria-label="Sobre o envio de mensagens à IA">
+        <p><strong>Mensagens dos canais monitorados são enviadas à IA configurada.</strong> O envio inclui conteúdo e identificadores, não apenas estatísticas. Quando o rastreamento está habilitado e configurado, os registros no LangSmith também podem conter entradas e respostas das análises.</p>
+      </aside>
+      <div class="contents" aria-label="Sumário">
+        <p>Nesta página</p>
+        <ol>
+          <li><a href="#responsaveis">Responsáveis e contato</a></li>
+          <li><a href="#dados">Dados tratados</a></li>
+          <li><a href="#coleta">Coleta e finalidades</a></li>
+          <li><a href="#bases">Bases legais</a></li>
+          <li><a href="#compartilhamento">Compartilhamento e inteligência artificial</a></li>
+          <li><a href="#transferencias">Transferências internacionais</a></li>
+          <li><a href="#retencao">Armazenamento, retenção e exclusão</a></li>
+          <li><a href="#seguranca">Segurança</a></li>
+          <li><a href="#direitos">Direitos e decisões automatizadas</a></li>
+          <li><a href="#site">Site e cookies</a></li>
+          <li><a href="#menores">Crianças e adolescentes</a></li>
+          <li><a href="#atualizacoes">Atualizações</a></li>
+        </ol>
+      </div>
+      <section id="responsaveis">
+        <h2>1. Responsáveis e contato</h2>
+        <p>A equipe Argos Vision é responsável pela operação do bot e pelo tratamento de dados nas atividades que determina, como suporte e segurança do serviço. A administração de cada servidor define canais, regras, ações e provedores de IA e responde pelas decisões de tratamento sob seu controle. Os papéis de controlador e operador dependem das atividades efetivamente realizadas e das obrigações aplicáveis.</p>
+        <address>Para dúvidas sobre privacidade e solicitações de titulares, fale com a equipe Argos Vision: <a href="mailto:kauesousavieira534@gmail.com">kauesousavieira534@gmail.com</a>.</address>
+        <p>Questões sobre regras e sanções de uma comunidade também devem ser encaminhadas à administração do respectivo servidor. Isso não impede o exercício de direitos pelo contato acima.</p>
+      </section>
+      <section id="dados">
+        <h2>2. Dados tratados</h2>
+        <ul>
+          <li><strong>Servidores e configurações:</strong> identificadores e nomes de servidores e canais, dados do proprietário, informações operacionais disponíveis no Discord, regras de análise, ações, cargos, canais de log e preferências administrativas.</li>
+          <li><strong>Mensagens monitoradas:</strong> identificador da mensagem, identificador e nome do autor, texto, datas de criação e edição, link da mensagem, indicadores técnicos, quantidade de embeds e informações de reações, como emoji e contagem.</li>
+          <li><strong>Anexos:</strong> identificador, nome, URL, URL de proxy, tamanho e tipo de conteúdo. O fluxo atual envia essas informações à IA; não realiza uma análise independente do conteúdo binário dos arquivos.</li>
+          <li><strong>Interações administrativas:</strong> identificador do usuário, permissões e informações enviadas em comandos, painéis e formulários, necessárias à autorização e à execução das solicitações.</li>
+          <li><strong>Credenciais de integração:</strong> chaves de API fornecidas pela administração para acessar os provedores de IA, armazenadas de forma criptografada no banco e utilizadas na autenticação das chamadas.</li>
+          <li><strong>Operação e moderação:</strong> identificadores de lotes e tarefas, datas, estados de processamento, falhas, resultados da IA, regras aplicadas, usuários e mensagens envolvidos nas ações, consumo de tokens e estimativas de custo quando disponíveis.</li>
+          <li><strong>Contato:</strong> endereço de e-mail, conteúdo da solicitação e dados necessários para verificar a identidade e atender ao pedido, quando você entra em contato com a equipe.</li>
+        </ul>
+        <p>Não envie senhas, documentos ou dados sensíveis nos canais monitorados ou nas descrições de regras. O serviço não se destina a tratar esses dados; a administração deve evitar configurar o monitoramento de espaços voltados a esse conteúdo e adotar as medidas cabíveis se houver coleta indevida.</p>
+      </section>
+      <section id="coleta">
+        <h2>3. Coleta e finalidades</h2>
+        <p>Os dados são obtidos pelas APIs do Discord, conforme as permissões concedidas e os canais configurados, e pelas informações fornecidas nos painéis. A coleta periódica lê o histórico disponível após o último marco de coleta; sem um marco anterior, pode alcançar mensagens mais antigas. Mensagens de bots e webhooks são ignoradas pelo coletor atual.</p>
+        <p>O tratamento permite configurar o serviço, verificar permissões, identificar possíveis violações das regras, executar ações de moderação, informar resultados, investigar falhas, administrar filas e acompanhar o consumo de IA. O envio de notificações por mensagem direta não constitui monitoramento de conversas privadas entre usuários.</p>
+      </section>
+      <section id="bases">
+        <h2>4. Bases legais</h2>
+        <p>O tratamento deve observar a Lei Geral de Proteção de Dados Pessoais (LGPD), a finalidade de cada operação e os direitos dos titulares. Conforme o caso, podem ser aplicáveis:</p>
+        <ul>
+          <li>Execução de contrato ou procedimentos solicitados pelo titular, para disponibilizar recursos a quem solicita o serviço e prestar suporte.</li>
+          <li>Legítimo interesse, quando cabível e após avaliação de necessidade, proporcionalidade e impacto nos direitos dos membros, para segurança, prevenção de abuso e moderação da comunidade.</li>
+          <li>Cumprimento de obrigação legal ou regulatória e exercício regular de direitos, para atender exigências e preservar registros necessários.</li>
+          <li>Consentimento específico, quando exigido para uma operação, com possibilidade de revogação.</li>
+        </ul>
+        <p>O contrato com um administrador não autoriza, por si só, todo tratamento de dados dos membros. A administração deve avaliar a base legal adequada antes de ativar o monitoramento. A publicação ou o aceite desta Política registra ciência e não representa consentimento genérico nem substitui as exigências para dados sensíveis.</p>
+      </section>
+      <section id="compartilhamento">
+        <h2>5. Compartilhamento e inteligência artificial</h2>
+        <p><strong>Provedor de IA:</strong> os lotes enviados para análise incluem texto das mensagens, autores e seus identificadores, informações de anexos e reações, datas, links, identificadores do servidor, canal e lote, além das regras e ações configuradas. O provedor depende da escolha administrativa e pode ser OpenAI, Google, Anthropic ou Ollama, inclusive serviço remoto quando configurado. Usar Ollama não garante que o processamento ocorra localmente.</p>
+        <p><strong>LangSmith:</strong> quando o rastreamento está habilitado e há configuração de acesso, podem ser transmitidos prompts, respostas do modelo, erros, informações de consumo e metadados do servidor, canal, lote, provedor e modelo. Esses registros podem conter dados pessoais presentes nas mensagens. A administração do ambiente deve restringir o acesso e avaliar a retenção nessa plataforma.</p>
+        <p><strong>Discord e administração do servidor:</strong> o bot envia as solicitações necessárias para executar ações e notificações. Os canais de log configurados podem exibir identificadores de membros e mensagens, regras, ações e falhas às pessoas com acesso a esses canais. Painéis administrativos também podem permitir a consulta de detalhes de lotes e de seus dados enquanto disponíveis.</p>
+        <p><strong>Infraestrutura e atendimento:</strong> prestadores de hospedagem, banco de dados, fila e e-mail podem tratar dados necessários à operação. Também pode haver compartilhamento para cumprir determinação legal ou exercer direitos, dentro dos limites aplicáveis.</p>
+        <p>O Argos Vision não tem como finalidade vender dados pessoais, enviar publicidade aos membros ou treinar modelos com o conteúdo coletado. As chamadas são destinadas à análise de moderação. As condições de retenção e de uso dos dados pelos provedores dependem do serviço e da conta contratados; a administração deve selecionar condições compatíveis com esta finalidade e com as regras do Discord, que restringem o treinamento com conteúdo obtido por API.</p>
+        <p>O Discord e os provedores possuem políticas próprias. Informações sobre os destinatários efetivamente utilizados em um servidor podem ser solicitadas à administração e ao nosso contato.</p>
+      </section>
+      <section id="transferencias">
+        <h2>6. Transferências internacionais</h2>
+        <p>Discord, provedores de IA, LangSmith e prestadores de infraestrutura podem processar dados fora do Brasil, conforme a região e a configuração contratadas. Essas operações devem observar os mecanismos e as garantias exigidos pela LGPD e pela regulamentação da ANPD. A ciência desta Política não substitui esses requisitos.</p>
+        <p>Informações sobre destinatários, países de processamento e garantias aplicáveis ao ambiente utilizado podem ser solicitadas pelo contato da seção 1.</p>
+      </section>
+      <section id="retencao">
+        <h2>7. Armazenamento, retenção e exclusão</h2>
+        <p>Configurações, credenciais e registros de lotes são armazenados no PostgreSQL. O conteúdo das mensagens e os dados associados integram os trabalhos de processamento na fila Redis/RQ. Registros de análise também podem existir no LangSmith e nos provedores de IA; logs e notificações podem permanecer no Discord.</p>
+        <p>A duração dos trabalhos na fila depende das configurações do ambiente, do estado de processamento, de tentativas e das rotinas do sistema. A expiração de um trabalho não apaga registros correspondentes no banco, no Discord ou nos fornecedores. O sistema atual não aplica um prazo único de exclusão automática a todos esses dados.</p>
+        <p>Desativar o monitoramento, excluir uma configuração no painel ou remover o bot não implica a eliminação definitiva de registros anteriores: algumas exclusões são lógicas, preservando dados no banco. Lotes já encaminhados podem continuar em processamento. Apagar uma mensagem no Discord também não remove automaticamente cópias já encaminhadas à fila ou a terceiros.</p>
+        <p>Para solicitar acesso ou exclusão, escreva para o e-mail da seção 1, indicando os identificadores do usuário e do servidor envolvidos, se disponíveis. Não envie tokens, chaves de API ou documentos sem necessidade. A equipe avaliará os dados existentes e as medidas de exclusão, anonimização ou bloqueio cabíveis, inclusive junto aos destinatários pertinentes.</p>
+        <p>A conservação deve se limitar ao necessário para as finalidades informadas e às hipóteses legais aplicáveis. Eventuais cópias de segurança e registros de terceiros exigem tratamento conforme seus ciclos e obrigações, sem promessa de eliminação instantânea. Se houver impedimento ou necessidade de conservação, informaremos a justificativa e os limites aplicáveis ao pedido.</p>
+      </section>
+      <section id="seguranca">
+        <h2>8. Segurança</h2>
+        <p>O projeto utiliza verificações de permissões administrativas e proteção criptográfica das chaves de API armazenadas. A operação depende também do controle de acesso à infraestrutura, aos painéis e aos canais de log. A proteção das credenciais não significa que todo conteúdo de mensagens seja armazenado de forma criptografada pelo aplicativo.</p>
+        <p>Nenhum sistema é totalmente livre de riscos. Suspeitas de exposição devem ser informadas pelo contato da seção 1. Incidentes com risco ou dano relevante aos titulares devem ser avaliados e comunicados nos termos da legislação aplicável.</p>
+      </section>
+      <section id="direitos">
+        <h2>9. Direitos e decisões automatizadas</h2>
+        <p>Nos termos da LGPD, o titular pode solicitar confirmação e acesso, correção, informações sobre compartilhamento, anonimização, bloqueio ou eliminação de dados desnecessários ou irregulares, portabilidade conforme regulamentação e eliminação de dados tratados com consentimento, ressalvadas as hipóteses legais. Pode revogar consentimento, conhecer as consequências da recusa e se opor a tratamento irregular realizado sem consentimento.</p>
+        <p>A análise de IA pode desencadear automaticamente exclusões, timeout, mudanças de cargos, expulsões ou banimentos, conforme as regras do servidor. Você pode solicitar revisão de decisões exclusivamente automatizadas que afetem seus interesses e informações sobre seus critérios. Procure a administração para contestar a sanção e a equipe Argos Vision para questões sobre os dados ou o funcionamento técnico. O bot não oferece um recurso automático de reversão de todas as medidas.</p>
+        <p>As solicitações são gratuitas. Podemos pedir apenas as informações necessárias para verificar a identidade e localizar os dados, protegendo também os direitos de terceiros. Pedidos de confirmação e acesso terão resposta simplificada imediata ou declaração completa em até 15 dias, nos termos legais; outros pedidos seguem os prazos aplicáveis. Se não for possível atender, informaremos o motivo. Você também pode recorrer à ANPD e aos órgãos competentes.</p>
+      </section>
+      <section id="site">
+        <h2>10. Site e cookies</h2>
+        <p>Estas páginas são estáticas e não incluem cadastro, formulário, cookies próprios, ferramentas de publicidade, analytics ou scripts de terceiros. O provedor de hospedagem pode registrar endereço IP, navegador, data, horário e URL acessada para servir os arquivos e proteger a infraestrutura, conforme a configuração e a política desse provedor.</p>
+        <p>Ao seguir links externos, você acessará serviços sujeitos às respectivas políticas. O uso do Discord é regido também pela <a href="https://discord.com/privacy">Política de Privacidade do Discord</a>.</p>
+      </section>
+      <section id="menores">
+        <h2>11. Crianças e adolescentes</h2>
+        <p>O serviço exige o atendimento à idade mínima do Discord e da legislação aplicável. O tratamento de dados de crianças e adolescentes deve respeitar seu melhor interesse e os requisitos legais específicos. A administração não deve configurar a coleta de dados de pessoas abaixo da idade permitida pela plataforma. Ao identificar possível tratamento indevido, entre em contato para avaliação e providências.</p>
+      </section>
+      <section id="atualizacoes">
+        <h2>12. Atualizações</h2>
+        <p>Esta Política pode ser atualizada para refletir mudanças no serviço e na legislação. A versão vigente fica nesta página, com data de vigência. Mudanças relevantes serão informadas pelos meios disponíveis, com solicitação de novo consentimento quando necessário.</p>
+        <p>Referências: <a href="https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2018/lei/l13709compilado.htm">Lei Geral de Proteção de Dados Pessoais</a> e <a href="https://support-dev.discord.com/hc/en-us/articles/8563934450327-Discord-Developer-Policy">Política para Desenvolvedores do Discord</a>.</p>
+      </section>
+    </article>
+  </main>
+  <footer class="site-footer">
+    <p>Argos Vision · Documentos legais</p>
+    <p><a href="termos-de-uso.html">Consultar os Termos de Uso</a></p>
+  </footer>
+</body>
+</html>
