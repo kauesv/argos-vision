@@ -12,7 +12,6 @@ class ArgosVisionBot(commands.Bot):
         intents.guilds = True
         intents.messages = True
         intents.message_content = True
-        intents.members = True
         intents.reactions = True
 
         super().__init__(command_prefix="av!", intents=intents)

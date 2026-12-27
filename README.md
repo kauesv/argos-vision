@@ -168,7 +168,7 @@ Permissoes e hierarquia de cargos sao validadas no cadastro e/ou execucao. Falha
 - Python 3.14, alinhado ao `Dockerfile`.
 - PostgreSQL 16 ou compativel.
 - Redis 7 ou compativel.
-- Bot Discord com intents de guilds, mensagens, conteudo de mensagens, membros e reacoes.
+- Bot Discord com intents de guilds, mensagens, conteudo de mensagens e reacoes. No Developer Portal, habilite Message Content Intent; Server Members Intent e Presence Intent podem ficar desativadas.
 - API key do provider de IA usado pela guild.
 - `API_KEY_ENCRYPTION_KEY` para armazenar chaves de provider criptografadas.
 
