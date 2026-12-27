@@ -129,6 +129,7 @@ venv.bak/
 
 # Rope project settings
 .ropeproject
+site.zip
 
 # mypy
 .mypy_cache/
